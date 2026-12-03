@@ -533,9 +533,13 @@
           <summary>Відвідуваність сайту</summary>
           <p>
             <label>Період
-              <select id="visitStatsDays">
-                <option value="7">Останні 7 днів</option>
-                <option value="30">Останні 30 днів</option>
+              <select id="visitStatsPeriod">
+                <option value="week">Останній тиждень</option>
+                <option value="month">Останній місяць</option>
+                <option value="quarter">Останні 3 місяці</option>
+                <option value="half-year">Останні 6 місяців</option>
+                <option value="year">Останній рік</option>
+                <option value="all">За весь час</option>
               </select>
             </label>
             <button type="button" id="visitStatsRefresh">Оновити</button>
@@ -641,7 +645,7 @@
        ОСНОВНА ЛОГІКА АДМІНКИ
        ============================================ -->
 
-  <script defer src="assets/js/admin-visit-stats.js"></script>
+  <script defer src="assets/js/admin-visit-stats.js?v=2"></script>
   <script src="assets/js/admin.js?v=20260813"></script>
 
 </body>

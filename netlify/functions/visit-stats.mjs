@@ -11,6 +11,7 @@ const pages = new Set([
   "/participation.html", "/rating.html", "/register.html", "/rules.html",
   "/season_rating.html", "/sponsors.html"
 ]);
+const monthPeriods = new Map([["month", 1], ["quarter", 3], ["half-year", 6], ["year", 12]]);
 const privateHeaders = { "Cache-Control": "no-store" };
 
 async function checkAdmin(request) {
@@ -37,6 +38,20 @@ async function checkAdmin(request) {
   return (await profile.json()).fields?.role?.stringValue?.toLowerCase() === "admin" ? 200 : 403;
 }
 
+function startDate(period, today) {
+  const date = new Date(today + "T00:00:00Z");
+  if (period === "week") {
+    date.setUTCDate(date.getUTCDate() - 6);
+  } else {
+    const day = date.getUTCDate();
+    date.setUTCDate(1);
+    date.setUTCMonth(date.getUTCMonth() - monthPeriods.get(period));
+    const lastDay = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+    date.setUTCDate(Math.min(day, lastDay));
+  }
+  return date.toISOString().slice(0, 10);
+}
+
 export default async function handler(request) {
   try {
     if (request.method === "POST") {
@@ -49,12 +64,14 @@ export default async function handler(request) {
 
       const store = getStore({ name: "visit-stats", consistency: "strong" });
       const day = siteTime.format(new Date());
+      const month = "month/" + day.slice(0, 7);
       for (let attempt = 0; attempt < 8; attempt++) {
-        const current = await store.getWithMetadata(day, { type: "json" });
-        const views = current?.data ?? {};
+        const current = await store.getWithMetadata(month, { type: "json" });
+        const dates = current?.data ?? {};
+        const views = dates[day] ??= {};
         views[page] = (views[page] ?? 0) + 1;
         const condition = current ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
-        if ((await store.setJSON(day, views, condition)).modified) {
+        if ((await store.setJSON(month, dates, condition)).modified) {
           return new Response(null, { status: 204 });
         }
         await new Promise(resolve => setTimeout(resolve, 20 + Math.random() * 60));
@@ -66,17 +83,42 @@ export default async function handler(request) {
     const status = await checkAdmin(request);
     if (status !== 200) return new Response(null, { status, headers: privateHeaders });
 
-    const days = Number(new URL(request.url).searchParams.get("days") ?? 7);
-    if (![7, 30].includes(days)) return new Response(null, { status: 400, headers: privateHeaders });
+    const period = new URL(request.url).searchParams.get("period") ?? "week";
+    if (period !== "week" && period !== "all" && !monthPeriods.has(period)) {
+      return new Response(null, { status: 400, headers: privateHeaders });
+    }
+
+    const today = siteTime.format(new Date());
+    const start = period === "all" ? "" : startDate(period, today);
     const store = getStore({ name: "visit-stats", consistency: "strong" });
-    const today = Date.parse(siteTime.format(new Date()) + "T00:00:00Z");
-    const dates = Array.from({ length: days }, (_, index) =>
-      new Date(today - index * 86400000).toISOString().slice(0, 10)
-    );
-    const rows = await Promise.all(dates.map(async date => ({
-      date,
-      views: await store.get(date, { type: "json" }) ?? {}
-    })));
+    const { blobs } = await store.list();
+    const keys = blobs.map(blob => blob.key).filter(key => {
+      if (/^month\/\d{4}-\d{2}$/.test(key)) {
+        const month = key.slice(6);
+        return month >= start.slice(0, 7) && month <= today.slice(0, 7);
+      }
+      return /^\d{4}-\d{2}-\d{2}$/.test(key) && key >= start && key <= today;
+    });
+    const byDate = new Map();
+    for (let offset = 0; offset < keys.length; offset += 16) {
+      const entries = await Promise.all(keys.slice(offset, offset + 16).map(async key => {
+        const data = await store.get(key, { type: "json" }) ?? {};
+        // Preserve counts saved by the first version under individual day keys.
+        return key.startsWith("month/") ? data : { [key]: data };
+      }));
+      for (const entry of entries) {
+        for (const [date, counts] of Object.entries(entry)) {
+          if (date < start || date > today) continue;
+          const views = byDate.get(date) ?? {};
+          for (const [page, count] of Object.entries(counts)) {
+            views[page] = (views[page] ?? 0) + count;
+          }
+          byDate.set(date, views);
+        }
+      }
+    }
+    const rows = [...byDate].sort(([first], [second]) => second.localeCompare(first))
+      .map(([date, views]) => ({ date, views }));
     return Response.json(rows, { headers: privateHeaders });
   } catch (error) {
     console.error("Visit statistics request failed", error.name);

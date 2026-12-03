@@ -82,6 +82,27 @@
     /* ============================================
        КАРТКИ
        ============================================ */
+    #visitStats {
+      margin-bottom: 16px;
+    }
+
+    #visitStats summary {
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    #visitStatsResults table {
+      width: 100%;
+      margin: 12px 0;
+      border-collapse: collapse;
+      text-align: left;
+    }
+
+    #visitStatsResults th,
+    #visitStatsResults td {
+      padding: 4px 8px;
+    }
+
     .admin-top {
       padding: 14px 16px;
       border-radius: 18px;
@@ -508,6 +529,20 @@
            ГОЛОВНЕ МЕНЮ АДМІНІСТРАТОРА
            ============================================ -->
       <div id="adminApp" class="hidden">
+        <details class="admin-card" id="visitStats">
+          <summary>Відвідуваність сайту</summary>
+          <p>
+            <label>Період
+              <select id="visitStatsDays">
+                <option value="7">Останні 7 днів</option>
+                <option value="30">Останні 30 днів</option>
+              </select>
+            </label>
+            <button type="button" id="visitStatsRefresh">Оновити</button>
+          </p>
+          <p id="visitStatsStatus" role="status"></p>
+          <div id="visitStatsResults"></div>
+        </details>
         <div class="admin-card">
 
           <div class="stack">
@@ -606,6 +641,7 @@
        ОСНОВНА ЛОГІКА АДМІНКИ
        ============================================ -->
 
+  <script defer src="assets/js/admin-visit-stats.js"></script>
   <script src="assets/js/admin.js?v=20260813"></script>
 
 </body>

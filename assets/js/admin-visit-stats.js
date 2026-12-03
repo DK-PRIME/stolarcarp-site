@@ -68,3 +68,4 @@
   period.addEventListener("change", load);
   document.getElementById("visitStatsRefresh").addEventListener("click", load);
 })();
+

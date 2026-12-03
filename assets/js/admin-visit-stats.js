@@ -1,6 +1,6 @@
 (() => {
   const panel = document.getElementById("visitStats");
-  const days = document.getElementById("visitStatsDays");
+  const period = document.getElementById("visitStatsPeriod");
   const status = document.getElementById("visitStatsStatus");
   const results = document.getElementById("visitStatsResults");
   const format = new Intl.NumberFormat("uk-UA");
@@ -33,7 +33,7 @@
     try {
       const user = window.scAuth?.currentUser;
       if (!user) throw new Error("Missing session");
-      const response = await fetch("/.netlify/functions/visit-stats?days=" + days.value, {
+      const response = await fetch("/.netlify/functions/visit-stats?period=" + period.value, {
         headers: { Authorization: "Bearer " + await user.getIdToken() },
         cache: "no-store"
       });
@@ -42,18 +42,22 @@
       if (number !== requestNumber || window.scAuth.currentUser !== user) return;
 
       const pages = new Map();
-      const dates = rows.map(({ date, views }) => {
-        let total = 0;
+      const byMonth = ["quarter", "half-year", "year", "all"].includes(period.value);
+      const dates = new Map();
+      let total = 0;
+      for (const { date, views } of rows) {
+        const label = byMonth ? date.slice(0, 7) : date;
+        let subtotal = 0;
         for (const [page, count] of Object.entries(views)) {
           pages.set(page, (pages.get(page) ?? 0) + count);
-          total += count;
+          subtotal += count;
         }
-        return [date, total];
-      });
-      const total = dates.reduce((sum, [, count]) => sum + count, 0);
+        dates.set(label, (dates.get(label) ?? 0) + subtotal);
+        total += subtotal;
+      }
       status.textContent = total ? `Переглядів за період — ${format.format(total)}` : "За цей період переглядів ще немає.";
       const top = [...pages].sort((first, second) => second[1] - first[1]);
-      results.append(table("За днями (час Києва)", "Дата", dates));
+      if (total) results.append(table(byMonth ? "За місяцями" : "За днями (час Києва)", byMonth ? "Місяць" : "Дата", dates));
       if (top.length) results.append(table("За сторінками", "Сторінка", top));
     } catch {
       if (number === requestNumber) status.textContent = "Не вдалося завантажити статистику. Спробуйте оновити.";
@@ -61,6 +65,6 @@
   }
 
   panel.addEventListener("toggle", load);
-  days.addEventListener("change", load);
+  period.addEventListener("change", load);
   document.getElementById("visitStatsRefresh").addEventListener("click", load);
 })();

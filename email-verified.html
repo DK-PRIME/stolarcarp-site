@@ -151,12 +151,12 @@
         ),
         linear-gradient(
           145deg,
-          #151f30,
-          #0b1220 75%
+          #1b1612,
+          #0e0e10 75%
         );
 
       border:
-        1px solid rgba(232,191,104,.24);
+        1px solid rgba(232,191,104,.60);
 
       box-shadow:
         0 22px 65px rgba(0,0,0,.38);
@@ -185,27 +185,19 @@
        ICON
        ===================================================== */
 
-    .reset-icon {
-      display: flex;
-      align-items: center;
-      justify-content: center;
+    .reset-card .reset-brand {
+      margin: 0 auto 14px;
+      width: min(100%, 228px);
+      overflow: hidden;
+    }
 
-      width: 58px;
-      height: 58px;
-
-      margin: 0 auto 20px;
-
-      border-radius: 17px;
-
-      background:
-        rgba(232,191,104,.09);
-
-      border:
-        1px solid rgba(232,191,104,.25);
-
-      color: #e8bf68;
-
-      font-size: 26px;
+    .reset-card .reset-brand img {
+      display: block;
+      width: 100%;
+      height: auto;
+      clip-path: inset(0 2.5% 0 3.2% round 12px);
+      -webkit-mask-image: linear-gradient(to bottom, black 88%, transparent);
+      mask-image: linear-gradient(to bottom, black 88%, transparent);
     }
 
     /* =====================================================
@@ -552,6 +544,10 @@
         font-size: 26px;
       }
 
+      .reset-card .reset-brand {
+        width: min(100%, 182px);
+      }
+
       .reset-muted {
         font-size: 12px;
       }
@@ -661,13 +657,13 @@
 
       <section class="reset-card">
 
-        <!-- ICON -->
-
-        <div
-          class="reset-icon"
-          aria-hidden="true"
-        >
-          🔐
+        <div class="reset-brand">
+          <img
+            src="/assets/images/reset-stolarcarp-fire.jpg"
+            alt="STOLAR CARP"
+            width="1220"
+            height="1397"
+          >
         </div>
 
         <!-- TITLE -->

@@ -107,7 +107,8 @@
   // =========================================================
 
   async function waitFirebase(
-    maxMs = 8000
+    maxMs = 8000,
+    { authOnly = false } = {}
   ) {
     const t0 =
       Date.now();
@@ -119,7 +120,7 @@
     ) {
       if (
         window.scAuth &&
-        window.scDb
+        (authOnly || window.scDb)
       ) {
         return;
       }
@@ -160,6 +161,8 @@
       ).trim();
 
     const map = {
+      "team_name_taken": "Така назва команди вже існує. Вибери іншу.",
+      "team_not_found": "Команду з таким кодом не знайдено. Перевір код.",
       "auth/email-already-in-use":
         "Цей email вже використовується.",
 
@@ -344,6 +347,7 @@
       name ||
       ""
     )
+      .normalize("NFC")
       .trim()
       .replace(
         /\s+/g,
@@ -360,45 +364,21 @@
       );
 
     return (
-      normalized.length >=
-        3 &&
+      normalized.length >= 3 &&
+      normalized.length <= 80 &&
       /^[a-zA-Zа-яА-ЯіІїЇєЄґҐ0-9\s\-]+$/.test(
         normalized
       )
     );
   }
 
-  async function isTeamNameTaken(
-    db,
-    name
-  ) {
-    const normalized =
-      normalizeTeamName(
-        name
-      );
-
-    const key =
-      normalized
-        .toLowerCase();
-
-    const snap =
-      await db
-        .collection(
-          "teams"
-        )
-        .where(
-          "nameKey",
-          "==",
-          key
-        )
-        .limit(
-          1
-        )
-        .get();
-
-    return (
-      !snap.empty
-    );
+  async function isTeamNameTaken(db, name) {
+    const normalized = normalizeTeamName(name);
+    const teams = db.collection("teams");
+    const modern = await teams.where("nameKey", "==", normalized.toLowerCase()).limit(1).get({ source: "server" });
+    if (!modern.empty) return true;
+    const legacy = await teams.where("name", "==", normalized).limit(1).get({ source: "server" });
+    return !legacy.empty;
   }
 
   async function findTeamByJoinCode(
@@ -457,107 +437,43 @@
     };
   }
 
-  async function createTeam(
-    db,
-    name,
-    ownerUid
-  ) {
-    const normName =
-      normalizeTeamName(
-        name
-      );
+  // Stable document ID serializes competing creations without renaming old teams.
+  async function teamDocIdFor(nameKey) {
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(nameKey));
+    return "name_" + Array.from(new Uint8Array(digest), n => n.toString(16).padStart(2, "0")).join("");
+  }
 
-    const nameKey =
-      normName
-        .toLowerCase();
+  async function createTeam(db, name, ownerUid, profileData) {
+    const normName = normalizeTeamName(name);
+    const nameKey = normName.toLowerCase();
+    if (await isTeamNameTaken(db, normName)) throw new Error("team_name_taken");
 
-    const taken =
-      await isTeamNameTaken(
-        db,
-        normName
-      );
+    const teams = db.collection("teams");
+    const teamRef = teams.doc(await teamDocIdFor(nameKey));
+    const ownRef = db.collection("users").doc(ownerUid);
+    for (let i = 0; i < 15; i++) {
+      const joinCode = genJoinCode(6);
+      if (!(await teams.where("joinCode", "==", joinCode).limit(1).get({ source: "server" })).empty) continue;
 
-    if (
-      taken
-    ) {
-      throw new Error(
-        "team_name_taken"
-      );
+      await db.runTransaction(async tx => {
+        const existing = await tx.get(teamRef);
+        if (existing.exists) throw new Error("team_name_taken");
+        const now = window.firebase.firestore.FieldValue.serverTimestamp();
+        tx.set(teamRef, { name: normName, nameKey, ownerUid, joinCode, createdAt: now, updatedAt: now });
+        tx.set(ownRef, { ...profileData, role: "captain", teamId: teamRef.id, createdAt: now, updatedAt: now });
+      });
+
+      return { teamId: teamRef.id, joinCode, name: normName };
     }
+    throw new Error("Не вдалося згенерувати код команди");
+  }
 
-    for (
-      let i = 0;
-      i < 15;
-      i++
-    ) {
-      const joinCode =
-        genJoinCode(
-          6
-        );
-
-      const exists =
-        await db
-          .collection(
-            "teams"
-          )
-          .where(
-            "joinCode",
-            "==",
-            joinCode
-          )
-          .limit(
-            1
-          )
-          .get();
-
-      if (
-        !exists.empty
-      ) {
-        continue;
-      }
-
-      const now =
-        window.firebase
-          .firestore
-          .FieldValue
-          .serverTimestamp();
-
-      const ref =
-        await db
-          .collection(
-            "teams"
-          )
-          .add({
-            name:
-              normName,
-
-            nameKey,
-
-            ownerUid,
-
-            joinCode,
-
-            createdAt:
-              now,
-
-            updatedAt:
-              now
-          });
-
-      return {
-        teamId:
-          ref.id,
-
-        joinCode,
-
-        name:
-          normName
-      };
+  function saveTeamCache(uid, data) {
+    try {
+      localStorage.setItem("sc_team_cache_" + uid, JSON.stringify({ ts: Date.now(), ...data }));
+    } catch {
+      // Storage is only a convenience. The Auth account and Firestore are authoritative.
     }
-
-    throw new Error(
-      "Не вдалося згенерувати код команди"
-    );
   }
 
   // =========================================================
@@ -861,489 +777,82 @@
   // SIGNUP
   // =========================================================
 
-  async function onSignup(
-    e
-  ) {
+  async function onSignup(e) {
     e.preventDefault();
+    const btn = $("signupBtn");
+    if (btn?.disabled) return;
+    setMsg(signupMsg, "", "");
+    const email = String($("signupEmail")?.value || "").trim();
+    const pass = $("signupPassword")?.value || "";
+    const lastName = cleanNamePart($("signupLastName")?.value || "");
+    const firstName = cleanNamePart($("signupFirstName")?.value || "");
+    const fullName = buildFullName(lastName, firstName);
+    const phone = String($("signupPhone")?.value || "").trim();
+    const city = String($("signupCity")?.value || "").trim();
+    const role = document.querySelector('input[name="signupRole"]:checked')?.value || "captain";
+    const name = normalizeTeamName($("signupTeamName")?.value);
+    const code = String($("signupJoinCode")?.value || "").trim().toUpperCase();
 
-    setMsg(
-      signupMsg,
-      "",
-      ""
-    );
-
-    await waitFirebase();
-
-    const auth =
-      window.scAuth;
-
-    const db =
-      window.scDb;
-
-    const email =
-      String(
-        $("signupEmail")
-          ?.value ||
-        ""
-      )
-        .trim();
-
-    const pass =
-      $("signupPassword")
-        ?.value ||
-      "";
-
-    /*
-     * НОВА СХЕМА:
-     *
-     * Прізвище
-     * Імʼя
-     */
-    const lastName =
-      cleanNamePart(
-        $("signupLastName")
-          ?.value ||
-        ""
-      );
-
-    const firstName =
-      cleanNamePart(
-        $("signupFirstName")
-          ?.value ||
-        ""
-      );
-
-    const fullName =
-      buildFullName(
-        lastName,
-        firstName
-      );
-
-    const phone =
-      String(
-        $("signupPhone")
-          ?.value ||
-        ""
-      )
-        .trim();
-
-    const city =
-      String(
-        $("signupCity")
-          ?.value ||
-        ""
-      )
-        .trim();
-
-    const role =
-      document
-        .querySelector(
-          'input[name="signupRole"]:checked'
-        )
-        ?.value ||
-      "captain";
-
-    const teamNameRaw =
-      String(
-        $("signupTeamName")
-          ?.value ||
-        ""
-      )
-        .trim();
-
-    const joinCodeRaw =
-      String(
-        $("signupJoinCode")
-          ?.value ||
-        ""
-      )
-        .trim();
-
-    if (
-      !email ||
-      !pass ||
-      pass.length < 6 ||
-      !lastName ||
-      !firstName ||
-      !phone ||
-      !city
-    ) {
-      setMsg(
-        signupMsg,
-        "Заповни всі поля: прізвище, імʼя, email, телефон, місто та пароль мін. 6 символів.",
-        "err"
-      );
-
+    if (!email || pass.length < 6 || !lastName || !firstName || !phone || !city) {
+      setMsg(signupMsg, "Заповни всі поля. Пароль має містити щонайменше 6 символів.", "err");
       return;
     }
-
-    let teamContext =
-      null;
-
-    // ---------------------------------------------------------
-    // CAPTAIN
-    // ---------------------------------------------------------
-
-    if (
-      role ===
-      "captain"
-    ) {
-      if (
-        !isValidTeamName(
-          teamNameRaw
-        )
-      ) {
-        setMsg(
-          signupMsg,
-          "Назва команди: мін. 3 символи (літери, цифри, дефіс).",
-          "err"
-        );
-
-        return;
-      }
-
-      try {
-        const taken =
-          await isTeamNameTaken(
-            db,
-            teamNameRaw
-          );
-
-        if (
-          taken
-        ) {
-          setMsg(
-            signupMsg,
-            "Така назва команди вже існує. Вибери іншу.",
-            "err"
-          );
-
-          return;
-        }
-
-      } catch (
-        err
-      ) {
-        console.warn(
-          "Перевірка назви:",
-          err
-        );
-      }
+    if (role === "captain" && !isValidTeamName(name)) {
+      setMsg(signupMsg, "Назва команди: від 3 до 80 символів (літери, цифри, пробіл або дефіс).", "err");
+      return;
     }
-
-    // ---------------------------------------------------------
-    // MEMBER
-    // ---------------------------------------------------------
-
-    if (
-      role ===
-      "member"
-    ) {
-      const joinCode =
-        joinCodeRaw
-          .toUpperCase();
-
-      if (
-        joinCode.length !==
-        6
-      ) {
-        setMsg(
-          signupMsg,
-          "Введи код команди (6 символів).",
-          "err"
-        );
-
-        return;
-      }
-
-      setMsg(
-        signupMsg,
-        "Перевіряю код команди…",
-        ""
-      );
-
-      const team =
-        await findTeamByJoinCode(
-          db,
-          joinCode
-        );
-
-      if (
-        !team
-      ) {
-        setMsg(
-          signupMsg,
-          "Команду з таким кодом не знайдено. Перевір код.",
-          "err"
-        );
-
-        return;
-      }
-
-      teamContext =
-        team;
+    if (role === "member" && code.length !== 6) {
+      setMsg(signupMsg, "Введи код команди (6 символів).", "err");
+      return;
     }
-
-    let createdUser =
-      null;
-
-    let createdTeamId =
-      null;
+    if (role !== "captain" && role !== "member") return;
+    if (btn) btn.disabled = true;
+    let auth, createdUser, provisioned = false;
 
     try {
-      const signupBtn =
-        $("signupBtn");
+      setMsg(signupMsg, "Перевіряю дані реєстрації…", "");
+      await waitFirebase();
+      auth = window.scAuth;
+      const db = window.scDb;
+      // Feedback for normal repeat attempts before creating an Auth account.
+      if (role === "captain" && await isTeamNameTaken(db, name)) throw new Error("team_name_taken");
+      const existing = role === "member" ? await findTeamByJoinCode(db, code) : null;
+      if (role === "member" && !existing) throw new Error("team_not_found");
 
-      if (
-        signupBtn
-      ) {
-        signupBtn.disabled =
-          true;
+      const cred = await auth.createUserWithEmailAndPassword(email, pass);
+      const user = createdUser = cred.user;
+      const profile = { lastName, firstName, fullName, email, phone, city };
+      const team = role === "captain"
+        ? await createTeam(db, name, user.uid, profile)
+        : existing;
+      if (role === "member") {
+        await ensureUserDoc(db, user.uid, { ...profile, role, teamId: team.teamId }, true);
       }
-
-      setMsg(
-        signupMsg,
-        role ===
-          "captain"
-          ? "Створюю акаунт і команду…"
-          : "Створюю акаунт…",
-        ""
-      );
-
-      const cred =
-        await auth
-          .createUserWithEmailAndPassword(
-            email,
-            pass
-          );
-
-      const user =
-        cred.user;
-
-      createdUser =
-        user;
-
-      // =======================================================
-      // CAPTAIN
-      // =======================================================
-
-      if (
-        role ===
-        "captain"
-      ) {
-        setMsg(
-          signupMsg,
-          "Створюю команду…",
-          ""
-        );
-
-        const team =
-          await createTeam(
-            db,
-            teamNameRaw,
-            user.uid
-          );
-
-        createdTeamId =
-          team.teamId;
-
-        await ensureUserDoc(
-          db,
-          user.uid,
-          {
-            lastName,
-            firstName,
-            fullName,
-
-            email,
-            phone,
-            city,
-
-            role:
-              "captain",
-
-            teamId:
-              team.teamId
-          },
-          true
-        );
-
-        localStorage.setItem(
-          "sc_team_cache_" +
-          user.uid,
-          JSON.stringify({
-            ts:
-              Date.now(),
-
-            teamId:
-              team.teamId,
-
-            name:
-              team.name,
-
-            role:
-              "captain"
-          })
-        );
-
-        setMsg(
-          signupMsg,
-          `✅ ${fullName}. Команда "${team.name}" створена! Код: ${team.joinCode}`,
-          "ok"
-        );
-
-        setTimeout(
-          () =>
-            goAfterAuth(
-              user
-            ),
-          800
-        );
-
-        return;
-      }
-
-      // =======================================================
-      // MEMBER
-      // =======================================================
-
-      if (
-        role ===
-        "member"
-      ) {
-        const team =
-          teamContext ||
-          await findTeamByJoinCode(
-            db,
-            joinCodeRaw
-          );
-
-        if (
-          !team
-        ) {
-          throw new Error(
-            "team_not_found"
-          );
-        }
-
-        await ensureUserDoc(
-          db,
-          user.uid,
-          {
-            lastName,
-            firstName,
-            fullName,
-
-            email,
-            phone,
-            city,
-
-            role:
-              "member",
-
-            teamId:
-              team.teamId
-          },
-          true
-        );
-
-        localStorage.setItem(
-          "sc_team_cache_" +
-          user.uid,
-          JSON.stringify({
-            ts:
-              Date.now(),
-
-            teamId:
-              team.teamId,
-
-            name:
-              team.name,
-
-            role:
-              "member"
-          })
-        );
-
-        setMsg(
-          signupMsg,
-          `✅ ${fullName}. Ти в команді "${team.name}"!`,
-          "ok"
-        );
-
-        setTimeout(
-          () =>
-            goAfterAuth(
-              user
-            ),
-          500
-        );
-      }
-
-    } catch (
-      err
-    ) {
-      console.error(
-        "Помилка реєстрації:",
-        err
-      );
-
-      /*
-       * Cleanup:
-       * якщо team/user створився
-       * не повністю.
-       */
-      if (
-        createdUser
-      ) {
-        try {
-          if (
-            createdTeamId
-          ) {
-            await db
-              .collection(
-                "teams"
-              )
-              .doc(
-                createdTeamId
-              )
-              .delete();
-          }
-
-          await createdUser
-            .delete();
-
-          await auth
-            .signOut();
-
-        } catch (
-          cleanupErr
-        ) {
-          console.warn(
-            "Cleanup error:",
-            cleanupErr
-          );
+      provisioned = true;
+      saveTeamCache(user.uid, { teamId: team.teamId, name: team.name, role });
+      setMsg(signupMsg, role === "captain"
+        ? `✅ ${fullName}. Команда «${team.name}» створена! Код: ${team.joinCode}`
+        : `✅ ${fullName}. Ти в команді «${team.name}»!`, "ok");
+      setTimeout(() => goAfterAuth(user), 500);
+    } catch (error) {
+      const reason = String(error?.message || "");
+      if (createdUser && !provisioned) {
+        if (reason === "team_name_taken") {
+          // The transaction observed an existing team and committed no writes.
+          try { await createdUser.delete(); } catch (cleanup) { console.warn("Signup account cleanup:", cleanup); }
+          try { await auth.signOut(); } catch (cleanup) { console.warn("Signup signout:", cleanup); }
+        } else {
+          // An interrupted network response is not proof that Firestore failed.
+          // Keep existing documents intact; the login/session can be recovered.
+          setMsg(signupMsg, "Акаунт створено, але не вдалося підтвердити збереження профілю. Не реєструйся повторно. Спробуй увійти або звернися до адміністратора.", "err");
+          showAuthUI();
+          return;
         }
       }
-
-      setMsg(
-        signupMsg,
-        friendlyError(
-          err,
-          "Помилка реєстрації"
-        ),
-        "err"
-      );
-
-      const signupBtn =
-        $("signupBtn");
-
-      if (
-        signupBtn
-      ) {
-        signupBtn.disabled =
-          false;
-      }
+      showAuthUI();
+      setMsg(signupMsg, friendlyError(error, "Не вдалося завершити реєстрацію."), "err");
+    } finally {
+      if (btn && !provisioned) btn.disabled = false;
     }
   }
 
@@ -1361,14 +870,6 @@
       "",
       ""
     );
-
-    await waitFirebase();
-
-    const auth =
-      window.scAuth;
-
-    const db =
-      window.scDb;
 
     const email =
       String(
@@ -1413,6 +914,9 @@
         ""
       );
 
+      await waitFirebase(8000, { authOnly: true });
+      const auth = window.scAuth;
+      const db = window.scDb;
       await auth
         .signInWithEmailAndPassword(
           email,
@@ -1422,6 +926,7 @@
       const user =
         auth.currentUser;
 
+      try {
       const userDoc =
         await db
           .collection(
@@ -1457,19 +962,10 @@
                 .name
             : "Команда";
 
-        localStorage.setItem(
-          "sc_team_cache_" +
-          user.uid,
-          JSON.stringify({
-            ts:
-              Date.now(),
-
-            teamId,
-
-            name:
-              teamName
-          })
-        );
+        saveTeamCache(user.uid, { teamId, name: teamName });
+      }
+      } catch (profileError) {
+        console.warn("Login profile cache:", profileError);
       }
 
       setMsg(
@@ -1518,85 +1014,48 @@
   // PASSWORD RESET
   // =========================================================
 
-  async function onResetPassword(
-    e
-  ) {
+  const resetAcceptedMessage =
+    "Запит прийнято. Якщо для цієї адреси доступне відновлення, надійде лист. " +
+    "Перевірте «Спам» і «Промоакції» та переконайтеся, що ввели адресу, з якою реєструвалися.";
+
+  async function onResetPassword(e) {
     e.preventDefault();
+    if (resetPassBtn?.disabled) return;
+    setMsg(loginMsg, "", "");
 
-    setMsg(
-      loginMsg,
-      "",
-      ""
-    );
+    const field = $("loginEmail");
+    const email = String(field?.value || "").trim();
 
-    await waitFirebase();
-
-    const auth =
-      window.scAuth;
-
-    const email =
-      String(
-        $("loginEmail")
-          ?.value ||
-        ""
-      )
-        .trim();
-
-    if (
-      !email
-    ) {
-      setMsg(
-        loginMsg,
-        "Введи email у полі входу, щоб відновити пароль.",
-        "err"
-      );
-
+    if (!email || field?.validity?.typeMismatch) {
+      setMsg(loginMsg, "Вкажіть коректну електронну адресу в полі входу.", "err");
+      field?.focus();
       return;
     }
 
+    if (resetPassBtn) resetPassBtn.disabled = true;
+    setMsg(loginMsg, "Перевіряю запит на відновлення…", "");
+
     try {
-      if (
-        resetPassBtn
-      ) {
-        resetPassBtn.disabled =
-          true;
+      // Відновлення пароля залежить лише від Authentication, а не від Firestore.
+      if (!window.scAuth) await waitFirebase(8000, { authOnly: true });
+      await window.scAuth.sendPasswordResetEmail(email);
+      setMsg(loginMsg, resetAcceptedMessage, "ok");
+    } catch (error) {
+      const code = String(error?.code || "");
+      if (code === "auth/user-not-found" || code === "auth/user-disabled") {
+        // Same result for unknown and known addresses; do not reveal membership.
+        setMsg(loginMsg, resetAcceptedMessage, "ok");
+      } else {
+        const safeMessage = {
+          "auth/too-many-requests": "Забагато спроб. Спробуйте пізніше.",
+          "auth/quota-exceeded": "Тимчасово вичерпано ліміт відновлення паролів. Спробуйте пізніше.",
+          "auth/network-request-failed": "Не вдалося з’єднатися. Перевірте інтернет і спробуйте ще раз.",
+          "auth/invalid-email": "Перевірте написання електронної адреси."
+        }[code];
+        setMsg(loginMsg, safeMessage || "Запит на відновлення не прийнято. Спробуйте пізніше.", "err");
       }
-
-      await auth
-        .sendPasswordResetEmail(
-          email
-        );
-
-      setMsg(
-        loginMsg,
-        "✅ Лист для відновлення пароля відправлено. Перевір пошту та папку «Спам».",
-        "ok"
-      );
-
-    } catch (
-      err
-    ) {
-      console.error(
-        "Помилка відновлення пароля:",
-        err
-      );
-
-      setMsg(
-        loginMsg,
-        friendlyError(
-          err,
-          "Не вдалося відправити лист для відновлення."
-        ),
-        "err"
-      );
-
     } finally {
-      if (
-        resetPassBtn
-      ) {
-        resetPassBtn.disabled =
-          false;
-      }
+      if (resetPassBtn) resetPassBtn.disabled = false;
     }
   }
 

@@ -14,6 +14,10 @@
 (function () {
   "use strict";
 
+  const liveWatch = window.scLiveWatch || ((key, query, next, error) =>
+    query.onSnapshot(next, error));
+  const weighFeedKey = (compId, stageId) => JSON.stringify(["weighings", compId, stageId]);
+
   const btn = document.getElementById(
     "toggleBigFishBtn"
   );
@@ -454,6 +458,20 @@
   let registrationsLoaded = false;
   let registrationsError = false;
   let weighingsError = false;
+  let weighingsLoaded = false;
+
+  function publishBigFishReady() {
+    const producer = window.scLiveSharedProducer;
+    if (!producer) return;
+    if (registrationsError || weighingsError) {
+      producer.invalidate(activeStageKey, "bigFish");
+    } else if (registrationsLoaded && weighingsLoaded) {
+      producer.bigFish(activeStageKey, () => ({
+        bigFishTable: document.getElementById("bigFishTable").innerHTML,
+        bfCount: countEl?.innerHTML || ""
+      }));
+    }
+  }
 
   // =========================================================
   // RENDER HELPERS
@@ -790,6 +808,7 @@
     registrationsLoaded = false;
     registrationsError = false;
     weighingsError = false;
+    weighingsLoaded = false;
 
     if (!compId) {
       showMessage(
@@ -812,7 +831,7 @@
      * stageId не включаємо в запит:
      * null у заявці відповідає main.
      */
-    unsubRegs = db
+    unsubRegs = liveWatch(JSON.stringify(["bigfish-registrations", compId]), db
       .collection("registrations")
       .where(
         "competitionId",
@@ -828,8 +847,7 @@
         "bigFishTotal",
         "==",
         true
-      )
-      .onSnapshot(
+      ),
         snapshot => {
           if (
             generation !== stageGeneration
@@ -885,6 +903,7 @@
            * Не чекаємо ані риби, ані snapshot зважувань.
            */
           render();
+          publishBigFishReady();
         },
 
         error => {
@@ -902,6 +921,7 @@
           registrationsError = true;
 
           render();
+          publishBigFishReady();
         }
       );
 
@@ -914,7 +934,7 @@
      *
      * Зміна заявок не перезапускає її.
      */
-    unsubWeigh = db
+    unsubWeigh = liveWatch(weighFeedKey(compId, normalizeStageId(stageId)), db
       .collection("weighings")
       .where(
         "compId",
@@ -930,8 +950,7 @@
         "status",
         "==",
         "submitted"
-      )
-      .onSnapshot(
+      ),
         snapshot => {
           if (
             generation !== stageGeneration
@@ -950,8 +969,10 @@
 
           weighingDocs = docs;
           weighingsError = false;
+          weighingsLoaded = true;
 
           render();
+          publishBigFishReady();
         },
 
         error => {
@@ -969,6 +990,7 @@
           weighingsError = true;
 
           render();
+          publishBigFishReady();
         }
       );
   }
@@ -983,10 +1005,9 @@
       unsubSettings = null;
     }
 
-    unsubSettings = db
+    unsubSettings = liveWatch("settings/app", db
       .collection("settings")
-      .doc("app")
-      .onSnapshot(
+      .doc("app"),
         snapshot => {
           const app = snapshot.exists
             ? snapshot.data() || {}
@@ -997,10 +1018,11 @@
             stageId
           } = readStageFromApp(app);
 
-          subscribeStage(
-            compId,
-            stageId
-          );
+          if (window.scLiveSharedProducer && app.liveClosed === true) {
+            subscribeStage("", "");
+          } else {
+            subscribeStage(compId, stageId);
+          }
         },
 
         error => {
@@ -1064,23 +1086,21 @@
 
       if (isOpen) {
         startSubscribe();
+      } else if (!window.scLiveSharedProducer) {
+        stopSubscribe();
       }
     }
   );
 
-  if (isOpen) {
+  if (isOpen || window.scLiveSharedProducer) {
     startSubscribe();
   }
 
-  window.addEventListener(
-    "beforeunload",
-    () => {
-      stopAllStageSubs();
-
-      if (unsubSettings) {
-        unsubSettings();
-        unsubSettings = null;
-      }
-    }
-  );
+  function stopSubscribe() {
+    stopAllStageSubs();
+    if (unsubSettings) unsubSettings();
+    unsubSettings = null;
+    activeStageKey = "";
+    started = false;
+  }
 })();

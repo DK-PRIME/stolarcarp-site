@@ -14,9 +14,28 @@
 (function () {
   "use strict";
 
+  const liveWatch = window.scLiveWatch || ((key, query, next, error) =>
+    query.onSnapshot(next, error));
+  const weighFeedKey = (compId, stageId) => JSON.stringify(["weighings", compId, stageId]);
+
   console.log("✅ live_firebase.js LOADED v20261009-name-v10");
 
   const db = window.scDb;
+  const producer = window.scLiveSharedProducer;
+  let producerKey = "";
+  const producerReady = new Set();
+  const ready = kind => {
+    if (!producer || !producerKey) return;
+    producerReady.add(kind);
+    if (["stage", "participants", "competition", "weighings"].every(key => producerReady.has(key))) {
+      producer.main(producerKey, captureSharedTables);
+    }
+  };
+  const unavailable = kind => {
+    if (!producer) return;
+    producerReady.delete(kind);
+    producer.invalidate(producerKey);
+  };
 
   // =========================================================
   // DOM
@@ -80,7 +99,6 @@
   let threeTablesSection = null;
   let threeTablesContainer = null;
 
-  let unsubWeigh = null;
   let unsubAllWeigh = null;
   let unsubStage = null;
   let unsubCompetition = null;
@@ -779,338 +797,7 @@
   // COMPACT 3TABLES UI
   // =========================================================
 
-  function injectThreeTablesStyles() {
-    const styleId = "sc-live-three-tables-styles";
-
-    if (document.getElementById(styleId)) return;
-
-    const style = document.createElement("style");
-    style.id = styleId;
-
-    style.textContent = `
-      .three-tables-section {
-        display:none;
-        width:100%;
-        min-width:0;
-        margin-top:18px;
-        margin-bottom:22px;
-      }
-
-      .three-tables-section.is-visible {
-        display:block;
-      }
-
-      .three-tables-heading {
-        display:flex;
-        align-items:flex-end;
-        justify-content:space-between;
-        gap:10px;
-        margin-bottom:12px;
-      }
-
-      .three-tables-heading__text {
-        min-width:0;
-      }
-
-      .three-tables-heading h2 {
-        margin:0;
-        font-size:clamp(1.18rem,3vw,1.55rem);
-        line-height:1.15;
-      }
-
-      .three-tables-heading p {
-        margin:4px 0 0;
-        color:var(--muted,#999);
-        font-size:.72rem;
-      }
-
-      .three-tables-section .live-zone {
-        width:100%;
-        min-width:0;
-        box-sizing:border-box;
-        margin-bottom:9px;
-        overflow:hidden;
-      }
-
-      .three-tables-section .live-zone:last-child {
-        margin-bottom:0;
-      }
-
-      .three-tables-section .live-zone-title {
-        margin-bottom:7px;
-      }
-
-      .three-table-wrap {
-        width:100%;
-        max-width:100%;
-        overflow:hidden;
-      }
-
-      .three-live-table {
-        width:100%;
-        max-width:100%;
-        border-collapse:collapse;
-        table-layout:fixed;
-      }
-
-      .three-live-table th,
-      .three-live-table td {
-        box-sizing:border-box;
-        padding:4px 2px;
-        border-bottom:1px solid rgba(255,255,255,.07);
-        text-align:center;
-        vertical-align:middle;
-        overflow:hidden;
-        font-size:clamp(7px,1.42vw,11px);
-        line-height:1.08;
-        font-variant-numeric:tabular-nums;
-      }
-
-      .three-live-table th {
-        color:var(--muted,#aaa);
-        font-size:clamp(6px,1.2vw,9px);
-        font-weight:900;
-        text-transform:uppercase;
-        white-space:normal;
-        overflow-wrap:anywhere;
-      }
-
-      .three-live-table td {
-        white-space:nowrap;
-        text-overflow:clip;
-      }
-
-      .three-col-zone { width:5%; }
-      .three-col-team { width:18%; }
-      .three-col-total-weight { width:9%; }
-      .three-col-total-place { width:4%; }
-      .three-col-fish { width:5.8%; }
-      .three-col-five-sum { width:8%; }
-      .three-col-five-place { width:4%; }
-      .three-col-big-weight { width:8%; }
-      .three-col-big-place { width:4%; }
-      .three-col-points { width:6%; }
-      .three-col-final { width:5%; }
-
-      .three-live-table .three-zone-cell {
-        font-weight:900;
-      }
-
-      .three-live-table .three-team-cell {
-        padding-left:4px;
-        padding-right:3px;
-        text-align:left;
-        white-space:normal;
-        overflow-wrap:anywhere;
-        word-break:normal;
-        font-weight:750;
-      }
-
-      .three-live-table .three-weight-cell {
-        font-weight:800;
-      }
-
-      .three-live-table .three-place-cell {
-        font-weight:900;
-        color:var(--accent,#f6c34c);
-      }
-
-      .three-live-table .three-fish-cell {
-        padding-left:1px;
-        padding-right:1px;
-        font-weight:700;
-        letter-spacing:-0.02em;
-      }
-
-      .three-live-table .three-points-cell {
-        font-weight:900;
-      }
-
-      .three-live-table .three-final-cell {
-        font-size:clamp(8px,1.65vw,13px);
-        font-weight:950;
-        color:#7cffb2;
-      }
-
-      .three-group-total {
-        background:rgba(59,130,246,.055);
-      }
-
-      .three-group-five {
-        background:rgba(246,195,76,.045);
-      }
-
-      .three-group-big {
-        background:rgba(239,68,68,.045);
-      }
-
-      .three-live-table .three-table-group {
-        padding:6px 2px 5px;
-        text-align:center;
-        vertical-align:middle;
-        border-bottom:1px solid rgba(255,255,255,.14);
-      }
-
-      .three-live-table .three-table-number {
-        display:block;
-        margin-bottom:3px;
-        color:var(--accent,#f6c34c);
-        font-size:clamp(6.5px,1.25vw,9px);
-        line-height:1;
-        font-weight:950;
-        letter-spacing:.04em;
-        white-space:nowrap;
-      }
-
-      .three-live-table .three-table-name {
-        display:block;
-        color:#e8e8ec;
-        font-size:clamp(6px,1.2vw,9px);
-        line-height:1.08;
-        font-weight:900;
-        white-space:normal;
-      }
-
-      .three-live-table .three-table-group--total {
-        background:rgba(59,130,246,.10);
-        border-left:2px solid rgba(59,130,246,.48);
-      }
-
-      .three-live-table .three-table-group--five {
-        background:rgba(246,195,76,.09);
-        border-left:2px solid rgba(246,195,76,.48);
-      }
-
-      .three-live-table .three-table-group--big {
-        background:rgba(239,68,68,.09);
-        border-left:2px solid rgba(239,68,68,.48);
-      }
-
-      .three-live-table .three-table-subtitle {
-        font-weight:900;
-      }
-
-      .three-live-table .three-summary-head {
-        font-weight:950;
-        vertical-align:middle;
-      }
-
-      .three-final-first td {
-        border-top:1px solid rgba(246,195,76,.4);
-        border-bottom-color:rgba(246,195,76,.25);
-      }
-
-      .three-final-first .three-final-cell {
-        color:#ffd451;
-      }
-
-      .three-final-second .three-final-cell {
-        color:#e5e7eb;
-      }
-
-      .three-final-third .three-final-cell {
-        color:#df9968;
-      }
-
-      .three-empty {
-        padding:18px 10px;
-        color:var(--muted,#999);
-        text-align:center;
-        font-size:.8rem;
-      }
-
-      @media (max-width:600px) {
-        .three-tables-section {
-          margin-top:14px;
-        }
-
-        .three-tables-heading {
-          align-items:flex-start;
-          flex-direction:column;
-          margin-bottom:10px;
-        }
-
-        .three-tables-section .live-zone {
-          padding:9px 6px;
-          border-radius:10px;
-        }
-
-        .three-live-table th,
-        .three-live-table td {
-          padding:3px 1px;
-          font-size:clamp(6.6px,1.9vw,8px);
-          line-height:1.02;
-        }
-
-        .three-live-table th {
-          font-size:clamp(5.5px,1.55vw,7px);
-        }
-
-        .three-live-table .three-team-cell {
-          padding-left:2px;
-          padding-right:2px;
-          font-size:clamp(6.4px,1.8vw,8px);
-        }
-
-        .three-live-table .three-fish-cell {
-          font-size:clamp(6.2px,1.72vw,7.6px);
-          letter-spacing:-0.04em;
-        }
-
-        .three-live-table .three-final-cell {
-          font-size:clamp(7px,2vw,9px);
-        }
-
-        .three-live-table .three-table-group {
-          padding:4px 1px 3px;
-        }
-
-        .three-live-table .three-table-number {
-          margin-bottom:2px;
-          font-size:5.8px;
-          letter-spacing:0;
-        }
-
-        .three-live-table .three-table-name {
-          font-size:5.6px;
-          line-height:1.05;
-        }
-      }
-
-      @media (max-width:380px) {
-        .three-live-table th,
-        .three-live-table td {
-          font-size:6.4px;
-        }
-
-        .three-live-table th {
-          font-size:5.4px;
-        }
-
-        .three-live-table .three-fish-cell {
-          font-size:6.1px;
-        }
-
-        .three-live-table .three-team-cell {
-          font-size:6.3px;
-        }
-
-        .three-live-table .three-table-number {
-          font-size:5.4px;
-        }
-
-        .three-live-table .three-table-name {
-          font-size:5.2px;
-        }
-      }
-    `;
-
-    document.head.appendChild(style);
-  }
-
   function ensureThreeTablesUI() {
-    injectThreeTablesStyles();
-
     threeTablesSection = document.getElementById(
       "threeTablesSection"
     );
@@ -2427,60 +2114,57 @@
     40
   );
 
+  function weighingMap(weighNo) {
+    const map = new Map();
+    for (const data of allWeighDocs) {
+      if (data.weighNo !== Number(weighNo)) continue;
+      const weights = normalizeFishArray(data.weights || []);
+      entityCandidates(data).forEach(id => map.set(id, weights));
+    }
+    return map;
+  }
+
   function startWeighingsFor(weighNo) {
-    if (
-      !db ||
-      !activeCompId ||
-      !activeStageId
-    ) {
-      return;
+    weighByTeam = weighingMap(weighNo);
+    renderWeighDebounced();
+    if (weighInfoEl) weighInfoEl.textContent = `${currentWeighKey} — список риб по секторах`;
+  }
+
+  // The isolated publisher reuses the normal calculators and templates once.
+  // This hook is never installed for ordinary viewers.
+  function captureSharedTables() {
+    if (producerReady.size < 4 || !weighTableEl) return null;
+    refreshClassicZones();
+    renderFinalBigFishTables();
+    renderThreeTables();
+    const rounds = {}, roundTitles = {};
+    const oldMap = weighByTeam;
+    const oldTable = weighTableEl.innerHTML;
+    try {
+      for (const round of weighRounds) {
+        weighByTeam = weighingMap(round);
+        renderWeighTable();
+        rounds[round] = weighTableEl.innerHTML;
+        roundTitles[round] = `W${round} — список риб по секторах`;
+      }
+    } finally {
+      weighByTeam = oldMap;
+      weighTableEl.innerHTML = oldTable;
     }
-
-    if (unsubWeigh) {
-      unsubWeigh();
-      unsubWeigh = null;
+    const sections = {};
+    for (const id of ["liveStageName", "liveUpdatedAt", "zonesContainer", "finalBigFishBox", "threeTablesSection", "liveError"]) {
+      const el = document.getElementById(id);
+      if (el) sections[id] = el.innerHTML;
     }
-
-    weighByTeam = new Map();
-
-    unsubWeigh = db.collection("weighings")
-      .where("compId", "==", activeCompId)
-      .where("stageId", "==", activeStageId)
-      .where("weighNo", "==", Number(weighNo))
-      .where("status", "==", "submitted")
-      .onSnapshot(
-        snapshot => {
-          const map = new Map();
-
-          snapshot.forEach(docSnap => {
-            const data = docSnap.data() || {};
-
-            const weights = normalizeFishArray(
-              data.weights || []
-            );
-
-            entityCandidates(data).forEach(id => {
-              map.set(id, weights);
-            });
-          });
-
-          weighByTeam = map;
-
-          renderWeighDebounced();
-        },
-
-        error => {
-          console.error(
-            "weighings snapshot error:",
-            error
-          );
-        }
-      );
-
-    if (weighInfoEl) {
-      weighInfoEl.textContent =
-        `${currentWeighKey} — список риб по секторах`;
-    }
+    return {
+      sections, rounds, roundTitles,
+      visibility: {
+        threeTablesSection: isThreeTablesFormat(),
+        finalBigFishBox: !isThreeTablesFormat(),
+        liveContent: true,
+        liveError: false
+      }
+    };
   }
 
   // =========================================================
@@ -2496,16 +2180,13 @@
       return;
     }
 
-    if (unsubAllWeigh) {
-      unsubAllWeigh();
-      unsubAllWeigh = null;
-    }
+    if (unsubAllWeigh) return;
 
-    unsubAllWeigh = db.collection("weighings")
+    unsubAllWeigh = liveWatch(weighFeedKey(activeCompId, activeStageId),
+      db.collection("weighings")
       .where("compId", "==", activeCompId)
       .where("stageId", "==", activeStageId)
-      .where("status", "==", "submitted")
-      .onSnapshot(
+      .where("status", "==", "submitted"),
         snapshot => {
           const docs = [];
 
@@ -2517,6 +2198,7 @@
           });
 
           allWeighDocs = docs;
+          startWeighingsFor(currentWeighNo);
 
           renderFinalBigFishTables();
 
@@ -2535,9 +2217,11 @@
           }
 
           renderThreeTablesDebounced();
+          ready("weighings");
         },
 
         error => {
+          unavailable("weighings");
           console.error(
             "all weighings snapshot error:",
             error
@@ -2701,11 +2385,10 @@
 
     if (!compId) return;
 
-    unsubPublicParticipants = db.collection(
+    unsubPublicParticipants = liveWatch(JSON.stringify(["participants", compId]), db.collection(
       "public_participants"
     )
-      .where("competitionId", "==", compId)
-      .onSnapshot(
+      .where("competitionId", "==", compId),
         snapshot => {
           const rows = [];
 
@@ -2720,9 +2403,11 @@
 
           rebuildPublicSoloData();
           refreshParticipantViews();
+          ready("participants");
         },
 
         error => {
+          unavailable("participants");
           console.warn(
             "public_participants snapshot error:",
             error
@@ -2753,9 +2438,8 @@
       return;
     }
 
-    unsubStage = db.collection("stageResults")
-      .doc(docId)
-      .onSnapshot(
+    unsubStage = liveWatch(JSON.stringify(["stage", docId]), db.collection("stageResults")
+      .doc(docId),
         snapshot => {
           try {
             if (!snapshot.exists) {
@@ -2777,8 +2461,8 @@
 
               rebuildPublicSoloData();
               refreshParticipantViews();
-              startAllWeighingsSub();
               showContent();
+              ready("stage");
 
               return;
             }
@@ -2828,9 +2512,10 @@
 
             applyFormatVisibility();
             refreshParticipantViews();
-            startAllWeighingsSub();
             showContent();
+            ready("stage");
           } catch (error) {
+            unavailable("stage");
             console.error(
               "stageResults render error:",
               error
@@ -2843,6 +2528,7 @@
         },
 
         error => {
+          unavailable("stage");
           console.error(
             "stageResults snapshot error:",
             error
@@ -2880,9 +2566,8 @@
       return;
     }
 
-    unsubCompetition = db.collection("competitions")
-      .doc(compId)
-      .onSnapshot(
+    unsubCompetition = liveWatch(JSON.stringify(["competition", compId]), db.collection("competitions")
+      .doc(compId),
         snapshot => {
           try {
             const competition = snapshot.exists
@@ -2914,7 +2599,9 @@
             rebuildPublicSoloData();
             applyFormatVisibility();
             refreshParticipantViews();
+            ready("competition");
           } catch (error) {
+            unavailable("competition");
             console.error(
               "competition format error:",
               error
@@ -2930,6 +2617,7 @@
         },
 
         error => {
+          unavailable("competition");
           console.error(
             "competition snapshot error:",
             error
@@ -2990,11 +2678,6 @@
   }
 
   function stopWeighSubs() {
-    if (unsubWeigh) {
-      unsubWeigh();
-      unsubWeigh = null;
-    }
-
     if (unsubAllWeigh) {
       unsubAllWeigh();
       unsubAllWeigh = null;
@@ -3018,9 +2701,8 @@
 
   let previousStageKey = "";
 
-  db.collection("settings")
-    .doc("app")
-    .onSnapshot(
+  liveWatch("settings/app", db.collection("settings")
+    .doc("app"),
       snapshot => {
         try {
           const app = snapshot.exists
@@ -3034,11 +2716,22 @@
           const stageKey =
             `${activeCompId}||${activeStageId}||${activeDocId}`;
 
-          if (stageKey === previousStageKey) {
+          if (producer && (app.liveClosed === true || !activeCompId || !activeDocId)) {
+            producerReady.clear();
+            producerKey = "";
+            producer.closed("Немає активного LIVE.");
+          }
+
+          if (stageKey === previousStageKey && (!producer || producerKey || app.liveClosed === true || !activeCompId)) {
             return;
           }
 
           previousStageKey = stageKey;
+          if (producer && app.liveClosed !== true && activeCompId && activeDocId) {
+            producerKey = `${activeCompId}||${activeStageId}`;
+            producerReady.clear();
+            producer.begin(producerKey);
+          }
 
           stopWeighSubs();
           stopStageSub();
@@ -3068,6 +2761,7 @@
           startCompetitionSub(activeCompId);
           startPublicParticipantsSub(activeCompId);
           startStageSub(activeDocId);
+          startAllWeighingsSub();
 
           setActiveWeigh(currentWeighNo);
         } catch (error) {
@@ -3083,6 +2777,7 @@
       },
 
       error => {
+        unavailable("settings");
         console.error(
           "settings/app snapshot error:",
           error

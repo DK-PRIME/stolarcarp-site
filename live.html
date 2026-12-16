@@ -513,6 +513,7 @@
     }
 
   </style>
+  <link rel="stylesheet" href="/assets/live-three-tables.css?v=1">
 </head>
 
 <body class="live-page">
@@ -874,116 +875,7 @@
 
   </footer>
 
-  <!-- =====================================================
-       FIREBASE
-       ===================================================== -->
-
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
-
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
-
-  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-
-  <script src="/assets/js/firebase-init.js"></script>
-
-  <!-- BigFish Total -->
-  <script src="/assets/js/bigfish_total_live.js?v=20261123-live-w6"></script>
-
-  <!-- =====================================================
-       DRAG / SWIPE SCROLL
-       ===================================================== -->
-
-  <script>
-  (function () {
-    "use strict";
-
-    const el = document.getElementById("weighScroll");
-
-    if (!el) return;
-
-    let down = false;
-    let startX = 0;
-    let startScroll = 0;
-
-    function onDown(e) {
-      down = true;
-
-      el.classList.add("is-drag");
-
-      startX = e.touches
-        ? e.touches[0].pageX
-        : e.pageX;
-
-      startScroll = el.scrollLeft;
-    }
-
-    function onMove(e) {
-      if (!down) return;
-
-      const x = e.touches
-        ? e.touches[0].pageX
-        : e.pageX;
-
-      const walk = startX - x;
-
-      el.scrollLeft = startScroll + walk;
-
-      if (e.cancelable) {
-        e.preventDefault();
-      }
-    }
-
-    function onUp() {
-      down = false;
-      el.classList.remove("is-drag");
-    }
-
-    el.addEventListener("mousedown", onDown);
-
-    window.addEventListener(
-      "mousemove",
-      onMove,
-      { passive: false }
-    );
-
-    window.addEventListener("mouseup", onUp);
-
-    el.addEventListener(
-      "touchstart",
-      onDown,
-      { passive: true }
-    );
-
-    el.addEventListener(
-      "touchmove",
-      onMove,
-      { passive: false }
-    );
-
-    el.addEventListener("touchend", onUp);
-    el.addEventListener("touchcancel", onUp);
-
-  })();
-  </script>
-
-  <!-- =====================================================
-       LIVE MODULES
-
-       ВАЖЛИВО:
-       Спочатку модуль 3 таблиці,
-       потім основний Live.
-       ===================================================== -->
-
-  <script
-    defer
-    src="/assets/js/live-3tables.js?v=20261123-live-w6"
-  ></script>
-
-  <script
-    defer
-    src="/assets/js/live_firebase.js?v=20261123-fish-colors"
-  ></script>
-
-  <script defer src="/assets/js/visit-tracker.js"></script>
+  <!-- The public viewer does not initialize Firebase. -->
+  <script defer src="/assets/js/live-entry.js?v=production-snapshot1"></script>
 </body>
 </html>

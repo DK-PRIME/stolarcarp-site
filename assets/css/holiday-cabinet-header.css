@@ -1,0 +1,32 @@
+/* Use the home ornaments in the cabinet without changing either action. */
+@media (forced-colors: none) {
+  .sc-winter-header .cabinet-page header.header :is(.cabinet-header-home,#cabinetHeaderLogout):not([hidden]) {
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: clamp(44px, 7.8vw, 64px);
+    height: clamp(44px, 7.8vw, 64px);
+    padding: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+    font-size: 0;
+  }
+  .sc-winter-header .cabinet-page header.header :is(.cabinet-header-home,#cabinetHeaderLogout):not([hidden])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--sc-header-art) var(--sc-cabinet-ornament-position, 83% 28%) / 645% auto no-repeat;
+    mask-image: radial-gradient(ellipse at 50% 54%,#000 51%,#000b 65%,transparent 76%);
+    pointer-events: none;
+  }
+  .sc-winter-header .cabinet-page header.header .cabinet-header-home {
+    --sc-cabinet-ornament-position: 64.1% 29%;
+  }
+  .sc-winter-header .cabinet-page header.header :is(.cabinet-header-home,#cabinetHeaderLogout):focus-visible {
+    outline: 2px solid #ffda83;
+    outline-offset: 2px;
+  }
+}

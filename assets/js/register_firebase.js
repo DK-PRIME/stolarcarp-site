@@ -1082,15 +1082,10 @@
   async function loadProfile(
     user
   ) {
-    const snap =
-      await db
-        .collection(
-          "users"
-        )
-        .doc(
-          user.uid
-        )
-        .get();
+    const profileRef = db.collection("users").doc(user.uid);
+    const snap = await (window.scFinalPageRead
+      ? window.scFinalPageRead(profileRef, user.uid)
+      : profileRef.get());
 
     if (!snap.exists) {
       throw new Error(
@@ -1280,7 +1275,7 @@
   // FINAL ACCESS
   // =========================================================
 
-  async function loadFinalAccess() {
+  async function loadFinalAccess(shareInitialRead = false) {
     finalAccessByEvent.clear();
 
     const finalItems =
@@ -1391,33 +1386,16 @@
          * може безпечно перевірити,
          * чи заявка вже існує.
          */
-        const [
-          qualificationSnap,
-          publicSnap
-        ] =
-          await Promise.all([
-            db
-              .collection(
-                "finalQualifications"
-              )
-              .doc(year)
-              .collection(
-                "teams"
-              )
-              .doc(
-                profile.teamId
-              )
-              .get(),
-
-            db
-              .collection(
-                "public_participants"
-              )
-              .doc(
-                regId
-              )
-              .get()
-          ]);
+        const qualificationRef = db.collection("finalQualifications")
+          .doc(year).collection("teams").doc(profile.teamId);
+        const publicRef = db.collection("public_participants").doc(regId);
+        const read = ref => shareInitialRead && window.scFinalPageRead
+          ? window.scFinalPageRead(ref, currentUser.uid)
+          : ref.get();
+        const [qualificationSnap, publicSnap] = await Promise.all([
+          read(qualificationRef),
+          read(publicRef)
+        ]);
 
         const q =
           qualificationSnap.exists
@@ -2134,7 +2112,7 @@
         result
       );
 
-    await loadFinalAccess();
+    await loadFinalAccess(true);
 
     renderItems();
   }
@@ -2866,7 +2844,7 @@
             user
           );
 
-          await loadFinalAccess();
+          await loadFinalAccess(true);
 
           renderItems();
 

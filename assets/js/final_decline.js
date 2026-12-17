@@ -665,15 +665,10 @@
       return "";
     }
 
-    const snapshot =
-      await db
-        .collection(
-          USERS_COLLECTION
-        )
-        .doc(
-          user.uid
-        )
-        .get();
+    const profileRef = db.collection(USERS_COLLECTION).doc(user.uid);
+    const snapshot = await (window.scFinalPageRead
+      ? window.scFinalPageRead(profileRef, user.uid)
+      : profileRef.get());
 
     if (
       !snapshot.exists
@@ -1311,7 +1306,8 @@
   // =========================================================
 
   async function findInvitedQualification(
-    teamId
+    teamId,
+    initialUid = ""
   ) {
     if (!teamId) {
       return null;
@@ -1364,8 +1360,9 @@
               teamId
             );
 
-        const snapshot =
-          await ref.get();
+        const snapshot = await (initialUid && window.scFinalPageRead
+          ? window.scFinalPageRead(ref, initialUid)
+          : ref.get());
 
         if (
           !snapshot.exists
@@ -1664,7 +1661,7 @@
   // REFRESH
   // =========================================================
 
-  async function refresh() {
+  async function refresh(initialUid = "") {
     declineCompleted =
       false;
 
@@ -1682,7 +1679,8 @@
     try {
       const qualification =
         await findInvitedQualification(
-          currentTeamId
+          currentTeamId,
+          typeof initialUid === "string" && initialUid === currentUser.uid ? initialUid : ""
         );
 
       if (
@@ -2155,7 +2153,7 @@
             currentTeamId
           );
 
-          await refresh();
+          await refresh(user.uid);
 
         } catch (
           error

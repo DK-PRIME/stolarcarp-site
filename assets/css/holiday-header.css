@@ -1,0 +1,66 @@
+/* Appearance only. The page owns navigation, links, auth and menu behavior. */
+:root { --sc-header-art: url("/assets/winter/header-art.webp"); }
+:is(.sc-holiday,.sc-winter-header) header.header {
+  isolation: isolate;
+  background: linear-gradient(150deg,#071524,#040d17) !important;
+  border-bottom: 2px solid #fbbd47;
+  border-image: linear-gradient(90deg,#ce6f0b,#ffdc6b 25%,#fff3ae 50%,#f4a419 75%,#ba5b0c) 1;
+}
+:is(.sc-holiday,.sc-winter-header) header.header::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 auto;
+  height: clamp(23px,4.1vw,48px);
+  background: var(--sc-header-art) center top / max(950px,100%) auto repeat-x;
+  mask-image: linear-gradient(#000 33%,#000b 64%,transparent);
+  pointer-events: none;
+}
+:is(.sc-holiday,.sc-winter-header) header.header .header__row {
+  padding-top: max(7px, .75vw);
+  padding-bottom: 4px;
+}
+:is(.sc-holiday,.sc-winter-header) header.header .logo__mark { position: relative; }
+:is(.sc-holiday,.sc-winter-header) header.header .logo__mark::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: -16%; left: -3%; width: 106%; height: 37%;
+  background: var(--sc-header-art) 3.5% 23.6% / 878% auto no-repeat;
+  mask-image: radial-gradient(ellipse at 50% 58%,#000 52%,transparent 76%);
+}
+@media (forced-colors: none) {
+  .sc-holiday .home-page header.header :is(#headerLoginBtn,#headerLogoutBtn):not([hidden]) {
+    display: inline-grid;
+    position: relative;
+    place-items: center;
+    flex: 0 0 auto;
+    width: clamp(44px, 7.8vw, 64px);
+    height: clamp(44px, 7.8vw, 64px);
+    padding: 0;
+    border: 0;
+    font-size: 0;
+    background: transparent;
+    box-shadow: none;
+    border-radius: 12px;
+  }
+  .sc-holiday .home-page header.header :is(#headerLoginBtn,#headerLogoutBtn):not([hidden])::before {
+    content: "";
+    position: absolute; inset: 0;
+    background: var(--sc-header-art) 83% 28% / 645% auto no-repeat;
+    mask-image: radial-gradient(ellipse at 50% 54%,#000 51%,#000b 65%,transparent 76%);
+    pointer-events: none;
+  }
+  .sc-holiday .home-page header.header #headerLoginBtn[href*="cabinet"]::before {
+    background-position: 64.1% 29%;
+  }
+  .sc-holiday .home-page header.header :is(#headerLoginBtn,#headerLogoutBtn):focus-visible {
+    outline: 2px solid #ffda83;
+    outline-offset: 2px;
+  }
+}
+@media (max-width: 420px) {
+  :is(.sc-holiday,.sc-winter-header) header.header .logo { min-width: 0; gap: 7px; }
+  :is(.sc-holiday,.sc-winter-header) header.header .logo__text { white-space: nowrap; font-size: clamp(.73rem,3.25vw,1rem); }
+  .sc-holiday .home-page header.header :is(#headerLogoutBtn,#headerLoginBtn) { margin-right: 0; }
+}

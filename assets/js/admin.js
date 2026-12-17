@@ -53,7 +53,9 @@
   }
 
   function rememberHomeAppearance(enabled) {
-    try { localStorage.setItem("sc.homeAppearance.fast.v1", JSON.stringify({enabled, at: Date.now()})); } catch (_) {}
+    const state = {enabled, at: Date.now()};
+    try { localStorage.setItem("sc.homeAppearance.fast.v1", JSON.stringify(state)); } catch (_) {}
+    window.dispatchEvent(new CustomEvent("sc:home-appearance", {detail: state}));
   }
 
   // Settings are separate from settings/app (active competition, stage and LIVE).

@@ -66,8 +66,8 @@
   // SETTINGS
   // =========================================================
 
-  const TOP_COUNT = 18;
-  const BEST_COUNT_FOR_FINAL = 2;
+  let TOP_COUNT = 18;
+  let BEST_COUNT_FOR_FINAL = 2;
   const ABSENT_REGULAR_POINTS = 8;
   const ABSENT_FINAL_POINTS = 7;
 
@@ -76,14 +76,9 @@
       window.location.search
     );
 
-  const SEASON_YEAR =
-    params.get("year") ||
-    "2026";
-
-  const NEXT_SEASON_YEAR =
-    String(
-      Number(SEASON_YEAR) + 1
-    );
+  const requestedYear = params.get("year");
+  let SEASON_YEAR = /^(19|20)\d{2}$/.test(requestedYear || "") ? requestedYear : "2026";
+  let NEXT_SEASON_YEAR = String(Number(SEASON_YEAR) + 1);
 
   const FIRESTORE_ADMIN_UID =
     "5Dt6fN64c3aWACYV1WacxV2BHDl2";
@@ -1581,6 +1576,7 @@
     }
 
     if (
+      !rating?.seasonRankingConfig &&
       !finalStage &&
       stages.length >= 2
     ) {
@@ -2739,10 +2735,12 @@
      * seasonResults/{year}/stages
      */
 
-    const stageDocuments =
-      await loadActualStageDocuments(
-        db
-      );
+    const cfg = rating?.seasonRankingConfig;
+    TOP_COUNT = Number.isInteger(cfg?.finalistCount) && cfg.finalistCount > 0 ? cfg.finalistCount : 18;
+    BEST_COUNT_FOR_FINAL = Number.isInteger(cfg?.qualifyingBestCount) && cfg.qualifyingBestCount > 0 ? cfg.qualifyingBestCount : 2;
+    const scope = cfg && rating.competitionId;
+    const allDocuments = await loadActualStageDocuments(db);
+    const stageDocuments = scope ? allDocuments.filter(doc => doc.data?.compId === scope) : allDocuments;
 
     if (
       !stageDocuments.length
@@ -2804,11 +2802,7 @@
      * беремо команди зі standings.
      */
 
-    const rawTeams =
-      mergeRatingTeamsWithParticipants(
-        ratingTeams,
-        participants
-      );
+    const rawTeams = scope ? participants : mergeRatingTeamsWithParticipants(ratingTeams, participants);
 
     if (
       !rawTeams.length
@@ -2818,12 +2812,16 @@
       );
     }
 
-    const finalists =
-      getFinalists(
-        rawTeams,
-        regularStages,
-        stageMaps
-      );
+    let finalists = getFinalists(rawTeams, regularStages, stageMaps);
+    if (cfg && finalStage) {
+      const starters = rawTeams.filter(team => readStageResult(team, finalStage, stageMaps));
+      if (starters.length > TOP_COUNT) {
+        throw new Error("У фіналі більше команд, ніж дозволяє налаштування турніру.");
+      }
+      const starterKeys = new Set(starters.map(teamKey));
+      finalists = [...starters, ...finalists.filter(team => !starterKeys.has(teamKey(team)))]
+        .slice(0, TOP_COUNT);
+    }
 
     const rows =
       buildSeasonRanking(
@@ -2832,6 +2830,20 @@
         finalStage,
         stageMaps
       );
+
+    const finalistKeys = new Set(finalists.map(teamKey));
+    const outsideFinal = cfg ? rawTeams.filter(team => !finalistKeys.has(teamKey(team))).map(team => {
+      const regularCells = buildRegularCells(team, regularStages, stageMaps).map(cell =>
+        cell.absent ? { ...cell, points: "—" } : cell
+      );
+      const stats = calculateSeasonStats(team, regularStages, null, stageMaps);
+      return {
+        teamId: team.teamId, team: team.team || team.teamName || "—",
+        place: "—", finalPlace: "—", finalPoints: null, regularCells,
+        seasonPoints: regularCells.reduce((sum, cell) => sum + (cell.absent ? 0 : num(cell.points)), 0),
+        totalWeight: stats.totalWeight, bigFish: stats.biggestFish, bigFishStage: stats.biggestFishStage
+      };
+    }).sort((a, b) => a.seasonPoints - b.seasonPoints || b.totalWeight - a.totalWeight || b.bigFish - a.bigFish || a.team.localeCompare(b.team, "uk")) : [];
 
     const allParticipantsStats =
       buildAllParticipantsStats(
@@ -2846,6 +2858,8 @@
       finalStage,
       allStages,
       rows,
+      outsideFinal,
+      awaitingFinal: Boolean(cfg && !finalStage),
       allParticipantsStats,
 
       stageSummaries:
@@ -2957,6 +2971,9 @@
       rows
         .map(
           row => {
+            if (row.divider) {
+              return `<tr><td colspan="${regularStages.length + 6}"><b>Поза фіналом</b></td></tr>`;
+            }
             const rankClass =
               row.place === 1
                 ? "season-rank-1"
@@ -3338,13 +3355,14 @@
       regularStages
     );
 
-    renderTable(
-      rows,
-      regularStages
-    );
+    const outside = payload.outsideFinal || [];
+    renderTable([
+      ...rows,
+      ...(outside.length ? [{ divider: true }, ...outside] : [])
+    ], regularStages);
 
     renderPodium(
-      rows
+      payload.awaitingFinal ? [] : rows
     );
 
     renderSeasonBigFish(
@@ -4078,8 +4096,10 @@
       );
     }
 
+    const ratingData = ratingSnap.data() || {};
+    const scope = ratingData.seasonRankingConfig && ratingData.competitionId;
     const stageDocuments =
-      stagesSnap.docs.map(
+      stagesSnap.docs.filter(doc => !scope || doc.data()?.compId === scope).map(
         doc => ({
           id:
             doc.id,
@@ -4091,9 +4111,7 @@
       );
 
     return {
-      rating:
-        ratingSnap.data() ||
-        {},
+      rating: ratingData,
 
       seasonResultsParentExists:
         resultsSnap.exists,
@@ -4313,6 +4331,10 @@
       finalStage,
 
       ranking,
+      ...(source.rating?.seasonRankingConfig ? {
+        competitionId: source.rating.competitionId,
+        outsideFinal: currentPayload.outsideFinal || []
+      } : {}),
 
       podium,
 
@@ -4649,7 +4671,7 @@
 
     if (
       archive.ranking.length >
-      TOP_COUNT
+      (archive.qualificationRule?.topCount || TOP_COUNT)
     ) {
       throw new Error(
         `У рейтингу більше ${TOP_COUNT} фіналістів.`
@@ -4760,8 +4782,10 @@
         )
         .get();
 
+    const scope = source.rating?.seasonRankingConfig && source.rating.competitionId;
+    const freshDocs = freshStages.docs.filter(doc => !scope || doc.data()?.compId === scope);
     const freshIds =
-      freshStages.docs
+      freshDocs
         .map(
           doc =>
             doc.id
@@ -4786,7 +4810,7 @@
 
     for (
       const doc of
-      freshStages.docs
+      freshDocs
     ) {
       const data =
         doc.data() ||
@@ -5625,6 +5649,17 @@
       const firestore = await waitReady();
       await initAdminAccess(firestore);
       const db = await window.scPublicArchive();
+      if (!/^(19|20)\d{2}$/.test(requestedYear || "")) {
+        try {
+          const snap = await db.collection("settings").doc("app").get();
+          const settings = snap.data() || {};
+          const active = String(settings.activeSeasonYear || settings.currentSeasonYear || settings.seasonYear || settings.year || "");
+          if (/^(19|20)\d{2}$/.test(active)) SEASON_YEAR = active;
+        } catch (error) {
+          console.warn("[Season rating] active season unavailable", error);
+        }
+      }
+      NEXT_SEASON_YEAR = String(Number(SEASON_YEAR) + 1);
 
       await db
           .collection(

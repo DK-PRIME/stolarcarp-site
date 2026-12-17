@@ -60,10 +60,11 @@
        RATING LOGIC
        ========================================================= -->
 
-  <script defer src="/assets/js/public-archive.js?v=1"></script>
+  <script defer src="/assets/js/public-read-cache.js?v=1"></script>
+  <script defer src="/assets/js/public-archive.js?v=2"></script>
   <script
     defer
-    src="/assets/js/rating_page.js?v=public-cache"
+    src="/assets/js/rating_page.js?v=season-config1"
   ></script>
 
   <style>
@@ -897,7 +898,7 @@
 
                 Для виходу у Фінал рейтинг формується
                 за сумою
-                <strong>двох найкращих результатів</strong>
+                <strong><span data-qualifying-count>2</span> найкращих результатів</strong>
                 команди серед усіх доступних
                 відбіркових етапів.
 
@@ -911,7 +912,7 @@
 
                 <br><br>
 
-                <strong>18 найкращих команд</strong>
+                <strong><span data-finalist-count>18</span> найкращих команд</strong>
                 отримують право участі
                 у Фіналі STOLAR CARP.
 
@@ -1001,7 +1002,7 @@
           <h3>Вихід у фінал</h3>
 
           <!-- =============================================
-               TOP 18
+               TOP <span data-finalist-count>18</span>
                ============================================= -->
 
           <div class="season-table-wrapper">
@@ -1063,7 +1064,7 @@
             Претенденти на участь у Фіналі сезону
 
             <span>
-              — команди, що знаходяться нижче 18-го місця
+              — команди, що знаходяться поза першими <span data-finalist-count>18</span>
             </span>
 
           </h4>
@@ -1131,7 +1132,7 @@
           <br>
 
           <b>1)</b>
-          менша сума двох найкращих результатів —
+          менша сума <span data-qualifying-count>2</span> найкращих результатів —
           вище місце;
 
           <br>
@@ -1149,7 +1150,7 @@
           <br>
 
           <b>4)</b>
-          перші 18 команд отримують право участі у Фіналі.
+          перші <span data-finalist-count>18</span> команд отримують право участі у Фіналі.
 
         </p>
 

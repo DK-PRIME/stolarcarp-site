@@ -540,3 +540,8 @@
     font-size: clamp(.6rem, 2.7vw, .77rem);
   }
 }
+
+.sector-button-list:not([hidden]) { display:flex; flex-wrap:wrap; gap:.5rem; margin:.75rem 0; }
+.sector-button-list button { min-width:2.7rem; min-height:2.7rem; border:1px solid #64748b; border-radius:.6rem; background:#172033; color:#fff; }
+.sector-button-list button[aria-pressed="true"] { background:#f6c34c; color:#141414; }
+#sectorHistoryLake { max-width:100%; }

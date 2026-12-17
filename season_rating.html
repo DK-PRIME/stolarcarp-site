@@ -60,10 +60,11 @@
        SEASON RATING
        ===================================================== -->
 
-  <script defer src="/assets/js/public-archive.js?v=1"></script>
+  <script defer src="/assets/js/public-read-cache.js?v=1"></script>
+  <script defer src="/assets/js/public-archive.js?v=2"></script>
   <script
     defer
-    src="assets/js/season_rating.js?v=public-cache"
+    src="assets/js/season_rating.js?v=season-config1"
     onerror="
       document.documentElement.setAttribute(
         'data-season-rating-ready',
@@ -1257,7 +1258,7 @@
       </h1>
 
       <p class="lead season-rating-desc">
-        Підсумковий рейтинг 18 команд-фіналістів STOLAR CARP.
+        Підсумковий рейтинг турніру STOLAR CARP. Команди, які не пройшли у фінал, показані без підсумкового місця.
         У рейтингу враховуються результати всіх відбіркових
         етапів та Фіналу сезону.
       </p>
@@ -1294,7 +1295,7 @@
         </div>
 
         <div class="season-rating-loader__sub">
-          Завантажуємо 18 фіналістів,
+          Завантажуємо команди,
           результати етапів та Фіналу.
         </div>
 

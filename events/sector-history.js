@@ -1,7 +1,12 @@
 (() => {
   "use strict";
 
-  const lake = "lelehivka";
+  const defaultLake = "lelehivka";
+  const knownLakes = new Map([
+    ["lelehivka", "Лелехівка"], ["prystan", "Пристань"], ["bounty", "Баунті"],
+    ["dobrohostiv", "Доброгостів"], ["trofeina_dolyna", "Трофейна Долина"],
+    ["korelychi", "Кореличі"], ["prylbychi", "Прилбичі · Trident Lake"], ["edelveys", "Едельвейс"]
+  ]);
   // Розстановка Фіналу 2026 підтверджена картою і протоколом.
   // Команда C5 не з’явилася, фізичний сектор №25 пустував.
   const final2026Sectors = new Map([
@@ -64,7 +69,7 @@
   const clean = value => String(value ?? "").trim();
   const sectorNumber = value => {
     const number = Number(clean(value));
-    return Number.isInteger(number) && number >= 1 && number <= POINTS.length
+    return Number.isInteger(number) && number >= 1 && number <= 9999
       ? number : null;
   };
   const weightFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 3 });
@@ -251,6 +256,12 @@
   }
 
   const fishTypes = { carp: "Короп", amur: "Амур", sturgeon: "Осетер" };
+  const speciesLabel = type => Object.hasOwn(fishTypes, type) ? fishTypes[type] : type;
+  const speciesKey = value => {
+    const key = clean(value).toLowerCase();
+    return key && /^[a-zа-яіїєґ0-9][a-zа-яіїєґ0-9 _-]{0,39}$/u.test(key) &&
+      !["unknown", "невідомий", "не визначено"].includes(key) ? key : "";
+  };
   const calendar = new Intl.DateTimeFormat("uk-UA", {
     timeZone: "Europe/Kyiv", year: "numeric", month: "2-digit", day: "2-digit"
   });
@@ -280,81 +291,130 @@
       for (const item of source) {
         const kg = metric(typeof item === "object" ? item?.kg : item);
         if (!kg) continue;
-        const type = item?.fishType || item?.type || (item?.isAmur === true ? "amur" : "");
-        fish.push({ kg, type: Object.hasOwn(fishTypes, type) ? type : "",
+        const type = speciesKey(item?.fishType || item?.type || (item?.isAmur === true ? "amur" : ""));
+        fish.push({ kg, type,
           caughtAt: asDate(item?.caughtAt), slot: "W" + index });
       }
     }
     return fish;
   }
 
-  // Оцінки за фізичними секторами першого етапу: [амур, осетер].
-  const firstStageSpecies = {
-    2: [4, 3], 3: [2, 2], 4: [2, 0], 5: [4, 0], 6: [2, 1],
-    7: [5, 3], 8: [5, 2], 10: [2, 0], 11: [1, 1], 12: [2, 0],
-    13: [3, 0], 14: [10, 0], 18: [2, 0], 19: [7, 1], 20: [2, 0],
-    21: [4, 0], 22: [2, 0], 23: [1, 0], 24: [3, 1], 25: [3, 4],
-    26: [2, 3]
-  };
+  function fishCount(value) {
+    const n = metric(value);
+    return Number.isInteger(n) ? n : null;
+  }
 
-  // Умовний розподіл відомої кількості осетрів за фізичними секторами.
-  const modeledSturgeon = {
-    "season:2026:season-2026__stage-2": { 2: 1, 7: 1, 13: 1, 21: 2, 23: 1, 25: 2, 26: 1 },
-    "season:2026:season-2026__stage-3": { 2: 2, 5: 1, 11: 1, 18: 1, 21: 1, 22: 2, 24: 1, 25: 2 },
-    "season:2026:season-2026__final": { 3: 1, 19: 1, 21: 1, 22: 2, 26: 1 }
-  };
+  // Treat species counts separately from total catch. Missing data are not zeros.
+  function speciesObservation(row, fish = individualFish(row), requestedType) {
+    const types = [...new Set([...Object.keys(fishTypes), ...fish.map(item => item.type).filter(Boolean), ...(requestedType ? [requestedType] : [])])];
+    const total = fishCount(row.totalCount ?? row.fishCount);
+    const weights = metric(row.totalWeight ?? row.totalWeightKg);
+    const verified = row.verifiedSpecies;
+    if (verified && typeof verified === "object") {
+      const compactTypes = [...new Set([...types, ...Object.keys(verified.counts || {}).map(speciesKey).filter(Boolean)])];
+      const raw = Object.entries(verified.counts || {});
+      const observed = compactTypes.map(type => {
+        const values = raw.filter(([label]) => speciesKey(label) === type).map(([, value]) => value);
+        return [type, values.reduce((sum, value) => sum + (fishCount(value?.count) ?? 0), 0),
+          values.reduce((sum, value) => sum + (metric(value?.weight) ?? 0), 0)];
+      });
+      const identified = observed.reduce((sum, [, count]) => sum + count, 0);
+      const exact = verified.complete === true && total !== null && identified === total;
+      return { exact: Object.fromEntries(observed.map(([type, count]) => [type, exact ? count : null])),
+        exactWeight: Object.fromEntries(observed.map(([type,, kg]) => [type, exact ? kg : null])),
+        total, unknown: total != null && total >= identified ? total - identified : null };
+    }
+    const individual = Object.fromEntries(types.map(type => [type, fish.filter(item => item.type === type).length]));
+    const declared = Object.fromEntries(types.map(type => [type,
+      row.speciesSourceIncomplete === true ? null : fishCount(row[type + "Count"])]));
+    const counts = Object.fromEntries(types.map(type => [type, Math.max(declared[type] ?? 0, individual[type])]));
+    const identified = Object.values(counts).reduce((sum, count) => sum + count, 0);
+    // Complete explicit fish records take precedence over legacy aggregates that
+    // grouped a separately recorded species into another species total.
+    if (total !== null && total > 0 && fish.length === total && fish.every(item => item.type)) {
+      return { exact: individual, total, unknown: 0,
+        exactWeight: Object.fromEntries(types.map(type => [type,
+          fish.filter(item => item.type === type).reduce((sum, item) => sum + item.kg, 0)])) };
+    }
+    const contradictory = types.some(type => declared[type] !== null && declared[type] < individual[type]) ||
+      (total !== null && (identified > total || fish.length > total || (total === 0 && weights > 0)));
+    const complete = !contradictory && total !== null && total === identified;
+    const exact = Object.fromEntries(types.map(type => [type,
+      !contradictory && (complete || declared[type] !== null) ? counts[type] : null]));
+    const exactWeight = Object.fromEntries(types.map(type => {
+      const measured = fish.filter(item => item.type === type).reduce((sum, item) => sum + item.kg, 0);
+      const recorded = metric(row[type + "WeightKg"] ?? row[type + "Weight"]);
+      const count = exact[type];
+      const weight = count === null ? null : count === 0 ? 0 :
+        individual[type] === count ? measured : recorded > 0 ? recorded : null;
+      return [type, weight];
+    }));
+    return { exact, exactWeight, total, unknown: contradictory ? null :
+      total === null ? fish.filter(item => !item.type).length : total - identified };
+  }
+
+  const speciesCache = new WeakMap();
+  function cachedObservation(entry, type) {
+    if (!speciesCache.has(entry)) speciesCache.set(entry, {
+      fish: individualFish(entry.row), observations: new Map()
+    });
+    const cached = speciesCache.get(entry);
+    if (!cached.observations.has(type)) {
+      cached.observations.set(type, speciesObservation(entry.row, cached.fish, type));
+    }
+    return cached.observations.get(type);
+  }
+
+  function speciesMetrics(entries, type) {
+    const result = { count: 0, starts: 0, catches: 0, weight: 0, weightStarts: 0,
+      shareCount: 0, shareTotal: 0, shareStarts: 0 };
+    for (const entry of entries) {
+      const { exact, exactWeight, total } = cachedObservation(entry, type);
+      const count = exact[type];
+      if (count === null) continue;
+      result.count += count;
+      result.starts++;
+      result.catches += Number(count > 0);
+      if (exactWeight[type] !== null) {
+        result.weight += exactWeight[type];
+        result.weightStarts++;
+      }
+      if (total !== null) {
+        result.shareCount += count;
+        result.shareTotal += total;
+        result.shareStarts++;
+      }
+    }
+    return result;
+  }
 
   function sectorSummary(entries) {
     const weights = [];
     const places = [];
     const counts = { carp: 0, amur: 0, sturgeon: 0 };
+    const coverage = { carp: 0, amur: 0, sturgeon: 0 };
     let unknown = 0;
-    let estimatedSpecies = false;
-    let modeledSpecies = false;
     let weighedFish = 0;
     let fishWeight = 0;
-    for (const { row, fish, zonePlace, tournament, number } of entries) {
+    for (const { row, fish, zonePlace } of entries) {
       const weight = metric(row.totalWeight ?? row.totalWeightKg);
       if (weight !== null) weights.push(weight);
       if (zonePlace > 0) places.push(zonePlace);
-
-      let identified = 0;
-      let unverifiedCarp = 0;
-      let hasRecordedSturgeon = false;
+      const { exact, total, unknown: unidentified } = speciesObservation(row, fish);
       for (const type of Object.keys(counts)) {
-        const recorded = metric(row[type + "Count"]);
-        const individualCount = fish.filter(item => item.type === type).length;
-        const count = Math.max(recorded ?? 0, individualCount);
-        if (type === "carp") unverifiedCarp = count - individualCount;
-        if (type === "sturgeon") hasRecordedSturgeon = count > 0;
-        counts[type] += count;
-        identified += count;
-      }
-      const recordedTotal = metric(row.totalCount ?? row.fishCount);
-      if (Number.isInteger(recordedTotal) && recordedTotal > 0 && weight > 0) {
-        weighedFish += recordedTotal;
-        fishWeight += weight;
-      }
-      const total = recordedTotal ?? fish.length;
-      const estimate = tournament === "season:2026:season-2026__stage-1" && firstStageSpecies[number];
-      if (estimate && identified === 0 && Number.isInteger(total) && total >= estimate[0] + estimate[1]) {
-        const [amur, sturgeon] = estimate;
-        counts.amur += amur;
-        counts.sturgeon += sturgeon;
-        counts.carp += total - amur - sturgeon;
-        estimatedSpecies = true;
-      } else {
-        const provisional = modeledSturgeon[tournament]?.[number] ?? 0;
-        if (provisional > 0 && !hasRecordedSturgeon && unverifiedCarp >= provisional) {
-          counts.carp -= provisional;
-          counts.sturgeon += provisional;
-          modeledSpecies = true;
+        if (exact[type] !== null) {
+          counts[type] += exact[type];
+          coverage[type]++;
         }
-        unknown += Math.max(0, total - identified);
+      }
+      unknown += unidentified ?? 0;
+      if (total > 0 && weight > 0) {
+        weighedFish += total;
+        fishWeight += weight;
       }
     }
     const place = average(places);
-    return { weights, counts, unknown, estimatedSpecies, modeledSpecies, averageFishWeight: weighedFish ? fishWeight / weighedFish : null,
+    return { weights, counts, unknown, coverage, averageFishWeight: weighedFish ? fishWeight / weighedFish : null,
       place: place === null ? null : Math.trunc(place * 100) / 100 };
   }
 
@@ -363,6 +423,50 @@
     const stageSectors = new Map();
     const history = [];
     const unlinkedTeamStarts = [];
+    const lakeParam = new URLSearchParams(location.search).get("lake") || "";
+    const lake = /^[a-z0-9][a-z0-9_-]{0,79}$/i.test(lakeParam) ? lakeParam : defaultLake;
+    const lakeSelect = root.querySelector("#sectorHistoryLake");
+    const lakeTitle = root.querySelector(".sector-view-title");
+    const lakeSummary = root.querySelector("#sector-history");
+    const lakeNames = new Map(knownLakes);
+    const discovered = new Map();
+    const mapList = root.querySelector("[data-sector-button-list]");
+    const mapNote = root.querySelector("[data-sector-map-note]");
+    const mapTitle = root.querySelector("[data-sector-map-title]");
+    const tourList = root.querySelector("[data-lake-tournaments]");
+    const registerLake = (id, name) => {
+      if (!/^[a-z0-9][a-z0-9_-]{0,79}$/i.test(id)) return;
+      if (id !== defaultLake && name && !knownLakes.has(id)) lakeNames.set(id, clean(name));
+      else if (!lakeNames.has(id)) lakeNames.set(id, id);
+    };
+    function refreshLakes() {
+      lakeSelect.replaceChildren(...[...lakeNames].map(([id, name]) => {
+        const option = element("option", name);
+        option.value = id;
+        return option;
+      }));
+      lakeSelect.value = lake;
+      const name = lakeNames.get(lake) || lake;
+      lakeTitle.textContent = "Статистика секторів · " + name;
+      lakeSummary.textContent = "Статистика водойм · " + name;
+      root.querySelector("[data-sector-ranking]").setAttribute("aria-label", "Порівняння секторів · " + name);
+    }
+    registerLake(lake);
+    refreshLakes();
+    lakeSelect.addEventListener("change", () => {
+      const url = new URL(location.href);
+      url.searchParams.set("view", "sectors");
+      url.searchParams.set("lake", lakeSelect.value);
+      url.searchParams.delete("sector");
+      url.hash = "";
+      location.assign(url);
+    });
+    const fullLink = root.querySelector(".sector-full-link");
+    if (fullLink && lake !== defaultLake) {
+      const url = new URL(fullLink.href, location.href);
+      url.searchParams.set("lake", lake);
+      fullLink.href = url.href;
+    }
     let seasonStages;
     const stageLoads = new Map();
     const competitionLoads = new Map();
@@ -392,6 +496,11 @@
     const period = () => selectedYear ? `за ${selectedYear} рік` : "за всі роки";
 
     const map = root.querySelector(".sector-map");
+    if (lake !== defaultLake) {
+      map.closest(".sector-map-scroll").hidden = true;
+      mapNote.hidden = false;
+      mapTitle.textContent = "Сектори водойми";
+    }
     const heading = root.querySelector("[data-sector-heading]");
     const status = root.querySelector("[data-sector-status]");
     const table = root.querySelector("[data-sector-results]");
@@ -550,46 +659,55 @@
     }
 
     const speciesTable = root.querySelector("[data-sector-species]");
-    const speciesButtons = [...root.querySelectorAll("[data-species-type]")];
+    const speciesSwitch = speciesTable.closest(".sector-species").querySelector(".species-switch");
     let activeSpecies = "carp";
-    for (const button of speciesButtons) {
-      button.addEventListener("click", () => {
-        activeSpecies = button.dataset.speciesType;
-        renderSpeciesRanking(scopedHistory());
-      });
+    let speciesEntries = [];
+    let speciesRankingCache = new Map();
+    speciesSwitch.addEventListener("click", event => {
+      const button = event.target.closest("button[data-species-type]");
+      if (!button) return;
+      activeSpecies = button.dataset.speciesType;
+      renderSpeciesRanking(speciesEntries);
+    });
+
+    function updateSpeciesChoices(entries) {
+      speciesEntries = entries;
+      speciesRankingCache = new Map();
+      const types = new Set(Object.keys(fishTypes));
+      for (const entry of entries) {
+        for (const type of Object.keys(cachedObservation(entry).exact)) types.add(type);
+      }
+      if (!types.has(activeSpecies)) activeSpecies = "carp";
+      for (const button of [...speciesSwitch.querySelectorAll("[data-dynamic-species]")]) button.remove();
+      for (const type of types) {
+        if (Object.hasOwn(fishTypes, type)) continue;
+        const button = element("button", speciesLabel(type));
+        button.type = "button";
+        button.dataset.speciesType = type;
+        button.dataset.dynamicSpecies = "1";
+        speciesSwitch.append(button);
+      }
     }
 
-    function renderSpeciesRanking(entries) {
-      for (const button of speciesButtons) {
-        button.setAttribute("aria-pressed", String(button.dataset.speciesType === activeSpecies));
-      }
+    function calculateSpeciesRanking(entries, type) {
       const sectors = new Map();
       const fieldCounts = new Map();
       const results = [];
       for (const entry of entries) {
-        const fish = individualFish(entry.row);
-        const summary = sectorSummary([{ ...entry, fish }]);
-        const count = summary.counts[activeSpecies];
-        const total = metric(entry.row.totalCount ?? entry.row.fishCount);
-        const classified = (total !== null && summary.unknown === 0) ||
-          (metric(entry.row[activeSpecies + "Count"]) !== null);
-        const observed = count > 0 || classified;
-        const approximate = summary.estimatedSpecies ||
-          (activeSpecies !== "amur" && (summary.modeledSpecies ||
-            (activeSpecies === "sturgeon" && Object.hasOwn(modeledSturgeon, entry.tournament))));
+        const count = cachedObservation(entry, type).exact[type];
         if (!sectors.has(entry.number)) {
-          sectors.set(entry.number, { number: entry.number, used: 0, known: 0, catches: 0, fish: 0, comparisons: [], approximate: false });
+          sectors.set(entry.number, { number: entry.number, used: 0, known: 0, catches: 0, fish: 0, entries: [], comparisons: [] });
         }
         const sector = sectors.get(entry.number);
         sector.used++;
-        if (!observed) continue;
+        sector.entries.push(entry);
+        if (count === null) continue;
         if (!fieldCounts.has(entry.tournament)) fieldCounts.set(entry.tournament, []);
         fieldCounts.get(entry.tournament).push(count);
         results.push({ sector, tournament: entry.tournament, count });
         sector.known++;
         sector.catches += Number(count > 0);
         sector.fish += count;
-        sector.approximate ||= approximate;
       }
       const fieldAverages = new Map([...fieldCounts].map(([tournament, counts]) =>
         [tournament, counts.length >= 2 ? average(counts) : null]));
@@ -597,38 +715,70 @@
         const baseline = fieldAverages.get(tournament);
         if (baseline > 0) sector.comparisons.push(Math.min(2, count / baseline - 1));
       }
-      const rows = [...sectors.values()].map(row => ({
-        ...row, rating: sectorRating(row.comparisons)
+      return [...sectors.values()].map(row => ({
+        ...row, metrics: speciesMetrics(row.entries, type), rating: sectorRating(row.comparisons)
       })).sort((a, b) => (b.rating ?? -Infinity) - (a.rating ?? -Infinity) ||
         b.known - a.known || b.fish - a.fish || a.number - b.number);
 
+    }
+
+    function renderSpeciesRanking(entries) {
+      for (const button of speciesSwitch.querySelectorAll("[data-species-type]")) {
+        button.setAttribute("aria-pressed", String(button.dataset.speciesType === activeSpecies));
+      }
+      if (!speciesRankingCache.has(activeSpecies)) {
+        speciesRankingCache.set(activeSpecies, calculateSpeciesRanking(entries, activeSpecies));
+      }
+      const rows = speciesRankingCache.get(activeSpecies);
+      const leaders = rows.filter(row => row.known > 0 && row.catches > 0)
+        .sort((a,b) => b.catches / b.known - a.catches / a.known || b.known - a.known || a.number - b.number)
+        .slice(0, 3);
+      root.querySelector("[data-species-leaders]").textContent = leaders.length
+        ? "Найчастіше: " + leaders.map(row =>
+          `сектор №${row.number} (${row.catches}/${row.known}; ${percent.format(row.catches / row.known)})`).join(", ")
+        : "Немає підтверджених стартів з уловом цього виду.";
       speciesTable.hidden = !rows.length;
       root.querySelector("[data-species-empty]").hidden = Boolean(rows.length);
-      root.querySelector("[data-species-estimated]").hidden = !rows.some(row => row.approximate);
       root.querySelector("[data-species-coverage]").hidden = !rows.some(row => row.known !== row.used);
       speciesTable.tBodies[0].replaceChildren(...rows.map((row, index) => {
         const tr = element("tr");
         const sector = element("th", row.number);
         sector.scope = "row";
-        if (row.approximate) sector.append(element("small", "оцінка"));
         const rating = element("td", formatMetric(row.rating, percent));
         if (index === 0 && row.rating > 0) rating.className = "sector-record";
         tr.append(element("td", row.rating !== null ? index + 1 : "—"), sector, rating,
           element("td", row.known ? `${row.catches}/${row.known}` : "—"),
-          element("td", row.known ? row.fish : "—"));
+          element("td", row.known ? row.fish : "—"),
+          element("td", formatMetric(row.metrics.weightStarts ? row.metrics.weight : null)),
+          element("td", formatMetric(row.metrics.shareTotal > 0 ?
+            row.metrics.shareCount / row.metrics.shareTotal : null, percent)),
+          element("td", formatMetric(row.known ? row.fish / row.known : null)));
         return tr;
       }));
     }
 
     function updateRanking() {
       const entries = scopedHistory();
-      const tournaments = new Set(entries.map(entry => entry.tournament));
-      stats = POINTS.map(([number]) => ({
+      updateSpeciesChoices(entries);
+      const tournaments = [...discovered.values()].filter(entry => !selectedYear || entry.year === selectedYear)
+        .sort((a, b) => b.year.localeCompare(a.year) || a.title.localeCompare(b.title, "uk"));
+      const sectorNumbers = [...new Set(entries.map(entry => entry.number))].sort((a, b) => a - b);
+      if (lake !== defaultLake) {
+        mapList.replaceChildren();
+        buttons.clear();
+        for (const number of sectorNumbers) addSectorButton(number, mapList);
+        mapList.hidden = !sectorNumbers.length;
+        if (sectorNumbers.length && !buttons.has(selected)) selected = sectorNumbers[0];
+      }
+      stats = sectorNumbers.map(number => ({
         number, ...summarize(entries.filter(entry => entry.number === number))
       })).filter(stat => stat.count > 0);
-      coverage.textContent = stats.length
-        ? `Змагань: ${tournaments.size} · Секторів: ${stats.length}`
+      coverage.textContent = tournaments.length
+        ? `Змагань: ${tournaments.length} · Секторів із підтвердженими результатами: ${stats.length}`
         : `Немає результатів ${period()}.`;
+      tourList.hidden = !tournaments.length;
+      tourList.querySelector("ul").replaceChildren(...tournaments.map(entry =>
+        element("li", `${entry.year} · ${entry.title}`)));
       const ranked = stats.filter(stat => stat.rating !== null)
         .sort((a, b) => b.rating - a.rating || a.number - b.number);
       ranked.forEach((stat, index) => {
@@ -638,20 +788,23 @@
       renderSpeciesRanking(entries);
     }
 
-    for (const [number, x, y] of POINTS) {
+    function addSectorButton(number, parent, coordinates) {
       const button = element("button", number);
       button.type = "button";
-      button.style.left = x + "%";
-      button.style.top = y + "%";
+      if (coordinates) {
+        button.style.left = coordinates[0] + "%";
+        button.style.top = coordinates[1] + "%";
+      }
       button.setAttribute("aria-label", "Сектор №" + number);
       button.addEventListener("click", () => select(number));
       buttons.set(number, button);
-      map.append(button);
+      parent.append(button);
     }
+    if (lake === defaultLake) for (const [number, x, y] of POINTS) addSectorButton(number, map, [x, y]);
 
     function renderCatchDetails(entries) {
       const records = entries.map(entry => ({ ...entry, fish: individualFish(entry.row) }));
-      const { weights, counts, unknown, estimatedSpecies, modeledSpecies, averageFishWeight, place } = sectorSummary(records);
+      const { weights, counts, unknown, coverage, averageFishWeight, place } = sectorSummary(records);
       const summary = root.querySelector("[data-catch-summary]");
       const fishCounts = root.querySelector("[data-species-counts]");
       const metricCell = (label, value) => {
@@ -665,12 +818,20 @@
         metricCell("Середня вага риби, кг", formatMetric(averageFishWeight)),
         metricCell("Середнє місце в зоні", formatMetric(place))
       );
-      root.querySelector("[data-species-estimate]").hidden = !estimatedSpecies;
-      root.querySelector("[data-species-modeled]").hidden = !modeledSpecies;
+      root.querySelector("[data-species-detail-coverage]").hidden =
+        Object.values(coverage).every(value => value === entries.length);
       fishCounts.replaceChildren(
-        ...Object.entries(fishTypes)
-          .filter(([type]) => type !== "sturgeon" || counts[type] > 0)
-          .map(([type, name]) => metricCell(name, `${counts[type]} шт`)),
+        ...[...new Set([...Object.keys(fishTypes), ...entries.flatMap(entry => Object.keys(cachedObservation(entry).exact))])]
+          .map(type => {
+            const m = speciesMetrics(entries, type);
+            return metricCell(speciesLabel(type), m.starts ? [
+              `${m.count} шт · ${m.starts}/${entries.length} стартів із даними`,
+              `${formatMetric(m.weightStarts ? m.weight : null)} кг (${m.weightStarts}/${entries.length} стартів з вагою)`,
+              `${formatMetric(m.shareTotal > 0 ? m.shareCount / m.shareTotal : null, percent)} від улову`,
+              `${formatMetric(m.count / m.starts)} шт / старт`,
+              `улов у ${m.catches}/${m.starts} стартів із даними`
+            ].join(" · ") : "—");
+          }),
         ...(unknown ? [metricCell("Вид невідомий", `${unknown} шт`)] : [])
       );
 
@@ -679,7 +840,7 @@
       const rows = records.flatMap(entry => entry.fish.map(fish => {
         const tr = element("tr");
         tr.append(...resultCells(fishTable, [
-          entry.title, fishTypes[fish.type] || "Вид невідомий", formatMetric(fish.kg), fish.slot,
+          entry.title, fish.type ? speciesLabel(fish.type) : "Вид невідомий", formatMetric(fish.kg), fish.slot,
           fish.caughtAt ? `${calendar.format(fish.caughtAt)} ${clock.format(fish.caughtAt)}` : "—"
         ]));
         return tr;
@@ -727,7 +888,10 @@
     async function loadStage(item, year) {
       const rows = item.data.standings;
       const stageLake = clean(item.data.lakeId);
-      if (!Array.isArray(rows) || (stageLake && stageLake !== lake)) return;
+      registerLake(stageLake, item.data.lakeName);
+      if (!Array.isArray(rows)) return;
+      for (const row of rows) registerLake(clean(row?.lakeId), row?.lakeName);
+      if (stageLake && stageLake !== lake) return;
 
       const mapping = new Map();
       const empty = new Set();
@@ -755,7 +919,7 @@
         }
       }
 
-      const isFinal2026 = year === "2026" && item.id === "season-2026__final";
+      const isFinal2026 = lake === defaultLake && year === "2026" && item.id === "season-2026__final";
       if (isFinal2026) {
         for (const [key, number] of final2026Sectors) {
           if (!mapping.has(key)) mapping.set(key, number);
@@ -795,6 +959,7 @@
         entries.push({ ...entry, date });
       }
       if (stageLake === lake || mapping.size || rows.some(row => row?.lakeId === lake)) {
+        discovered.set(`season:${year}:${item.id}`, { year, title: stageTitle(item) });
         for (const row of rows) {
           if (!row || numbers.has(row) || wasAbsent(row) || (row.lakeId && row.lakeId !== lake)) continue;
           const number = sectorNumber(row.lakeSectorNumber) || mapping.get(drawKey(row));
@@ -810,12 +975,20 @@
         .where("status", "==", "ready").get();
       return snap.docs.flatMap(doc => {
         const data = doc.data();
+        registerLake(clean(data.lakeId), data.lakeName);
         if (data.lakeId !== lake || !Array.isArray(data.results)) return [];
-        const fieldAverage = tournamentAverage(data.results);
-        return data.results.flatMap(row => {
+        discovered.set(`history:${year}:${doc.id}`, { year, title: data.title || "Історичне змагання" });
+        const usedRows = data.results.filter(row => row && !["empty", "absent", "unknown"].includes(row.participation));
+        const multiples = new Map();
+        for (const row of usedRows) {
+          const number = sectorNumber(row.lakeSectorNumber);
+          if (number) multiples.set(number, (multiples.get(number) || 0) + 1);
+        }
+        const fieldAverage = tournamentAverage(usedRows);
+        return usedRows.flatMap(row => {
           const number = sectorNumber(row?.lakeSectorNumber);
           if (row && !number) unlinkedTeamStarts.push({ row, year, title: data.title || "Історичне змагання", average: fieldAverage, zonePlace: metric(row.zonePlace), tournament: `history:${year}:${doc.id}` });
-          return number ? [{
+          return number && multiples.get(number) === 1 ? [{
             number, row, key: drawKey(row),
             tournament: `history:${year}:${doc.id}`, year, average: fieldAverage,
             title: data.title || "Історичне змагання",
@@ -850,6 +1023,7 @@
           }
         }
         pending = false;
+        refreshLakes();
         updateRanking();
         render();
       });
@@ -890,13 +1064,17 @@
 
         const data = await Promise.allSettled([...years].flatMap(year => [
           db.collection(`seasonResults/${year}/stages`).get().then(snapshot =>
-            Promise.all(snapshot.docs.map(doc => {
+            Promise.allSettled(snapshot.docs.map(doc => {
               const data = doc.data();
               return loadStage({
                 id: doc.id, data
               }, year);
             }))
-          ).then(entries => entries.flatMap(rows => rows || [])),
+          ).then(entries => entries.flatMap(source => {
+            if (source.status === "fulfilled") return source.value || [];
+            limited = true;
+            return [];
+          })),
           loadHistorical(year)
         ]));
         for (const source of data) {
@@ -904,7 +1082,8 @@
           else limited = true;
         }
 
-        const available = new Set(["2026", ...history.map(entry => entry.year)]);
+        refreshLakes();
+        const available = new Set(["2026", ...[...discovered.values()].map(entry => entry.year)]);
         for (const option of [...yearSelect.options].slice(2)) option.remove();
         for (const entry of [...available].sort().reverse()) {
           if (entry === "2026") continue;

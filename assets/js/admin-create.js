@@ -114,6 +114,16 @@
 
   let currentSavedCompId = "";
   let saveInProgress = false;
+  let loadGeneration = 0;
+  let loadedRevision = null;
+
+  function competitionRevision(data) {
+    const stamp = data.updatedAt;
+    const time = stamp && Number.isInteger(stamp.seconds)
+      ? `${stamp.seconds}:${stamp.nanoseconds ?? 0}`
+      : String(stamp ?? "");
+    return `${data.adminEditToken ?? ""}|${time}`;
+  }
 
   // =========================================================
   // DOM
@@ -144,6 +154,11 @@
   const seasonOnly = $("seasonOnly");
   const inpStagesCount = $("inpStagesCount");
   const inpHasFinal = $("inpHasFinal");
+  const inpSyncStages = $("inpSyncStages");
+  const seasonRankingFields = $("seasonRankingFields");
+  const seasonRankingHint = $("seasonRankingHint");
+  const inpQualifyingBestCount = $("inpQualifyingBestCount");
+  const inpFinalistCount = $("inpFinalistCount");
 
   const inpRegMode = $("inpRegMode");
   const inpRegOpen = $("inpRegOpen");
@@ -453,6 +468,49 @@
     } else {
       hide(seasonOnly);
     }
+    updateSeasonRankingUI();
+    renderSeasonPlan();
+  }
+
+  function updateSeasonRankingUI() {
+    const visible = inpType?.value === "season" && inpHasFinal?.value === "yes";
+    const stagesCount = Number(inpStagesCount?.value || 3);
+    if (seasonRankingFields) {
+      seasonRankingFields.hidden = !visible;
+      seasonRankingFields.style.display = visible ? "" : "none";
+    }
+    if (inpQualifyingBestCount) {
+      inpQualifyingBestCount.disabled = !visible;
+      inpQualifyingBestCount.max = String(stagesCount);
+      inpQualifyingBestCount.placeholder = String(Math.min(2, stagesCount));
+    }
+    if (inpFinalistCount) {
+      inpFinalistCount.disabled = !visible;
+      inpFinalistCount.placeholder = "18";
+    }
+    if (seasonRankingHint) {
+      seasonRankingHint.textContent = isEditMode
+        ? "Якщо параметри ще не задано, залиш обидва поля порожніми, щоб не змінити чинні правила."
+        : "Якщо поля порожні, застосовуються до 2 найкращих етапів і 18 фіналістів.";
+    }
+  }
+
+  function collectSeasonRankingConfig(form, isCreate) {
+    if (form.type !== "season" || !form.hasFinal) return undefined;
+    const best = form.rankingBestInput;
+    const finalists = form.rankingFinalistsInput;
+    if (!isCreate && best === "" && finalists === "") return undefined;
+    const qualifyingBestCount = best === "" && isCreate
+      ? Math.min(2, form.stagesCount) : Number(best);
+    const finalistCount = finalists === "" && isCreate ? 18 : Number(finalists);
+    if (!Number.isSafeInteger(qualifyingBestCount) || qualifyingBestCount < 1 ||
+        qualifyingBestCount > form.stagesCount) {
+      throw new Error(`Кількість найкращих етапів має бути цілим числом від 1 до ${form.stagesCount}.`);
+    }
+    if (!Number.isSafeInteger(finalistCount) || finalistCount < 1) {
+      throw new Error("Кількість фіналістів має бути додатним цілим числом.");
+    }
+    return { qualifyingBestCount, finalistCount };
   }
 
   function updateDurationUI() {
@@ -600,6 +658,149 @@
   // FORM
   // =========================================================
 
+  const stageRows = $("stageRows");
+  const bulkStageTargets = $("bulkStageTargets");
+  let savedStages = [];
+  let stageDraft = new Map();
+  let stageEditsLocked = false;
+
+  function seasonPlanSlots() {
+    const count = Number(inpStagesCount?.value || 3);
+    const regular = savedStages.filter(event => !isFinalEvent(event));
+    const final = savedStages.find(isFinalEvent);
+    const slots = Array.from({ length: count }, (_, i) => ({
+      id: "round-" + (i + 1),
+      title: regular[i]?.title || "Етап " + (i + 1),
+      saved: regular[i]
+    }));
+    if (inpHasFinal?.value === "yes") slots.push({ id: "final", title: final?.title || "Фінал", saved: final });
+    return slots;
+  }
+
+  function collectStageInputs() {
+    for (const row of stageRows.querySelectorAll("[data-round]")) {
+      const value = key => row.querySelector("[data-field=" + key + "]").value;
+      stageDraft.set(row.dataset.round, {
+        lakeId: value("lake"), start: value("start"), finish: value("finish"),
+        price: value("price"), enabled: value("enabled") === "yes"
+      });
+    }
+  }
+
+  function renderSeasonPlan(keep = true) {
+    if (keep) collectStageInputs();
+    const season = inpType?.value === "season";
+    $("singleCompetitionFields").classList.toggle("hidden", season);
+    $("singlePriceField").classList.toggle("hidden", season);
+    $("bulkStageFees").classList.toggle("hidden", !season || inpPayEnabled?.value === "no");
+    $("regPreview").classList.toggle("hidden", season);
+    const previousTargets = new Set([...bulkStageTargets.querySelectorAll("input:checked")].map(i => i.value));
+    stageRows.replaceChildren();
+    bulkStageTargets.replaceChildren();
+    if (!season) return;
+    const slots = seasonPlanSlots();
+    const count = Number(inpStagesCount.value);
+    const final = inpHasFinal.value === "yes";
+    $("stageSummary").textContent = `Відбіркових етапів: ${count}${final ? " + фінал" : " · без фіналу"}. Усього змагань: ${slots.length}.`;
+    let i = 0;
+    for (const slot of slots) {
+      const value = stageDraft.get(slot.id) ?? {};
+      const row = document.createElement("fieldset");
+      row.dataset.round = slot.id;
+      row.style.margin = "12px 0";
+      row.disabled = stageEditsLocked;
+      row.innerHTML = `<legend>${esc(slot.title)}</legend><div class="grid2">
+        <label class="field">Водойма<select data-field="lake"></select></label>
+        <label class="field">Старт<input data-field="start" type="datetime-local"></label>
+        <label class="field">Фініш<input data-field="finish" type="datetime-local"></label>
+        <label class="field">Оплата<select data-field="enabled"><option value="yes">Активна</option><option value="no">Неактивна</option></select></label>
+        <label class="field">Внесок<input data-field="price" inputmode="decimal" placeholder="Вкажи суму"></label></div>`;
+      const field = key => row.querySelector("[data-field=" + key + "]");
+      const options = Array.from(inpLake.options).map(option => new Option(option.text, option.value));
+      if (value.lakeId && !options.some(option => option.value === value.lakeId)) {
+        options.push(new Option(value.lakeName || value.lakeId, value.lakeId));
+      }
+      field("lake").replaceChildren(...options);
+      field("lake").value = value.lakeId || "";
+      field("start").value = value.start || "";
+      field("finish").value = value.finish || "";
+      field("price").value = value.price ?? "";
+      field("enabled").value = value.enabled === false ? "no" : "yes";
+      stageRows.append(row);
+      const label = document.createElement("label");
+      label.style.display = "block";
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = slot.id;
+      box.checked = previousTargets.has(slot.id);
+      const lakeName = field("lake").selectedOptions[0]?.value ? field("lake").selectedOptions[0].text : "";
+      label.append(box, " " + slot.title + (lakeName ? " · " + lakeName : ""));
+      bulkStageTargets.append(label);
+    }
+    updateStagePaymentUI();
+  }
+
+  function updateStagePaymentUI() {
+    const pay = inpPayEnabled?.value !== "no";
+    for (const row of stageRows.querySelectorAll("[data-round]")) {
+      const enabled = row.querySelector("[data-field=enabled]");
+      enabled.disabled = !pay;
+      row.querySelector("[data-field=price]").disabled = !pay || enabled.value === "no";
+    }
+  }
+
+  function stagePrice(raw) {
+    const value = String(raw ?? "").trim().replace(",", ".");
+    return /^[0-9]+(?:\.[0-9]{1,2})?$/.test(value) && Number.isFinite(Number(value)) ? Number(value) : null;
+  }
+
+  function validatedStagePlan(form) {
+    collectStageInputs();
+    const slots = seasonPlanSlots();
+    if (savedStages.filter(event => !isFinalEvent(event)).length > form.stagesCount ||
+        (!form.hasFinal && savedStages.some(isFinalEvent))) {
+      throw new Error("Збережені етапи та фінал не можна видалити цією формою.");
+    }
+    return slots.map(slot => {
+      const input = stageDraft.get(slot.id) || {};
+      const startDt = parseDateTime(input.start);
+      const finishDt = parseDateTime(input.finish);
+      if (!input.lakeId) throw new Error(slot.title + ": вибери водойму.");
+      if (!startDt || !finishDt || startDt >= finishDt) throw new Error(slot.title + ": вкажи старт і фініш після старту.");
+      const enabled = form.payEnabled && input.enabled !== false;
+      const price = enabled ? stagePrice(input.price) : null;
+      if (enabled && price === null) throw new Error(slot.title + ": вкажи внесок або вимкни оплату.");
+      return {
+        ...slot, startDt, finishDt,
+        lake: selectedLake(input.lakeId),
+        payment: { enabled, price, currency: form.currency, details: form.payDetails }
+      };
+    });
+  }
+
+  function setSavedSeasonPlan(events, competition) {
+    savedStages = events;
+    stageDraft = new Map();
+    if (inpType?.value !== "season") return;
+    for (const slot of seasonPlanSlots()) {
+      const event = slot.saved || {};
+      const lakeId = event.lakeId || event.lake?.id || event.waterbodyId || competition.lakeId || competition.lake?.id || "";
+      const lakeName = event.lake?.name || event.lakeName || competition.lake?.name || competition.lakeName || lakeId;
+      if (lakeId && !Array.from(inpLake.options).some(o => o.value === lakeId)) {
+        inpLake.add(new Option(lakeName, lakeId));
+      }
+      const readDate = (field, alias) => dateTimeLocal(timestampToDate(
+        event[field] || event.schedule?.[field] || event[alias] || competition[field] || competition.schedule?.[field]
+      ));
+      stageDraft.set(slot.id, {
+        lakeId, lakeName, start: readDate("startAt", "startDate"),
+        finish: readDate("finishAt", "finishDate"),
+        price: String(event.payment?.price ?? event.price ?? competition.payment?.price ?? competition.price ?? ""),
+        enabled: (event.payment?.enabled ?? event.payEnabled ?? competition.payment?.enabled ?? competition.payEnabled) !== false
+      });
+    }
+  }
+
   function collectForm() {
     const format =
       normalize(
@@ -660,6 +861,11 @@
       hasFinal:
         inpHasFinal?.value !==
         "no",
+
+      rankingBestInput: inpQualifyingBestCount?.validity.badInput
+        ? "invalid" : (inpQualifyingBestCount?.value ?? ""),
+      rankingFinalistsInput: inpFinalistCount?.validity.badInput
+        ? "invalid" : (inpFinalistCount?.value ?? ""),
 
       regMode:
         normalize(
@@ -821,6 +1027,10 @@
 
           hasFinal:
             form.hasFinal,
+          stageDraft: [...stageDraft],
+
+          rankingBestInput: form.rankingBestInput,
+          rankingFinalistsInput: form.rankingFinalistsInput,
 
           regMode:
             form.regMode,
@@ -869,6 +1079,7 @@
 
   function applyForm(data) {
     if (!data) return;
+    if (Array.isArray(data.stageDraft)) stageDraft = new Map(data.stageDraft);
 
     if (inpType) {
       inpType.value =
@@ -920,6 +1131,15 @@
         data.hasFinal === false
           ? "no"
           : "yes";
+    }
+
+    if (inpQualifyingBestCount) {
+      inpQualifyingBestCount.value = data.rankingBestInput ??
+        data.seasonRankingConfig?.qualifyingBestCount ?? "";
+    }
+    if (inpFinalistCount) {
+      inpFinalistCount.value = data.rankingFinalistsInput ??
+        data.seasonRankingConfig?.finalistCount ?? "";
     }
 
     if (inpRegMode) {
@@ -1043,14 +1263,18 @@
     if (!inpLake) return;
 
     try {
-      const snapshot = await db.collection("lakes").get();
+      const fetchLakes = async () => (await db.collection("lakes").get()).docs
+        .map(doc => ({ id: doc.id, name: normalize(doc.data()?.name) }));
+      const rows = window.scPublicRead
+        ? await window.scPublicRead("lakes-v1", fetchLakes, { ttlMs: 6 * 3600000, persist: true })
+        : await fetchLakes();
       const selected = inpLake.value;
       const lakes = new Map(Array.from(inpLake.options)
         .filter(option => option.value)
         .map(option => [option.value, option.text]));
 
-      for (const doc of snapshot.docs) {
-        lakes.set(doc.id, normalize(doc.data()?.name) || lakes.get(doc.id) || doc.id);
+      for (const lake of rows) {
+        lakes.set(lake.id, lake.name || lakes.get(lake.id) || lake.id);
       }
 
       const sorted = Array.from(lakes).sort((a, b) => a[1].localeCompare(b[1], "uk"));
@@ -1059,6 +1283,7 @@
         ...sorted.map(([id, name]) => new Option(name, id))
       );
       inpLake.value = selected;
+      renderSeasonPlan();
     } catch (error) {
       console.warn("Не вдалося оновити каталог водойм із Firestore.", error);
     }
@@ -1140,6 +1365,49 @@
     return event.isFinal === true || label.includes("final") || label.includes("фінал");
   }
 
+  // Sync fields originally copied from the competition. A stage-specific
+  // override (including a legacy alias) takes priority over a season edit.
+  function syncInheritedEvent(event, previous, next) {
+    let updated = event;
+    const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
+    const equal = (a, b) => {
+      if (a === b) return true;
+      if (typeof a?.toMillis === "function" && typeof b?.toMillis === "function") {
+        return a.toMillis() === b.toMillis();
+      }
+      if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+      const keys = Object.keys(a);
+      return keys.length === Object.keys(b).length &&
+        keys.every(key => own(b, key) && equal(a[key], b[key]));
+    };
+    const inherit = (key, aliases = [], value = next[key]) => {
+      if (own(event, key) && !aliases.some(alias => own(event, alias)) &&
+          value !== undefined && equal(event[key], previous[key]) &&
+          !equal(event[key], value)) {
+        if (updated === event) updated = { ...event };
+        updated[key] = value;
+      }
+    };
+
+    inherit("startAt", ["startDate", "schedule"]);
+    inherit("finishAt", ["finishDate", "endAt", "endDate", "schedule"]);
+    inherit("registration", ["regOpen", "regClose", "regOpenDate", "regCloseDate",
+      "registrationOpenDate", "registrationCloseDate", "regMode"]);
+    if (updated.registration !== event.registration) {
+      inherit("status", ["registrationStatus"]);
+      inherit("isOpen");
+    }
+    inherit("payment", ["payEnabled", "price", "currency", "payDetails"]);
+    inherit("format", ["baseFormat", "engine"]);
+    if (isFinalEvent(event)) {
+      if (event.entryType !== "team") updated = { ...updated, entryType: "team" };
+    } else if (updated.format !== event.format || !own(event, "format")) {
+      inherit("entryType", ["engine"]);
+    }
+
+    return updated;
+  }
+
   function buildEvents(form, reg, payment, existingEvents) {
     if (form.type !== "season") return existingEvents;
 
@@ -1151,7 +1419,6 @@
       throw new Error("Збережені етапи та фінал не можна видалити цією формою.");
     }
 
-    if (count === regularCount && form.hasFinal === hasFinal) return existingEvents;
 
     const newStages = [];
     const usedKeys = existingEvents.flatMap(event => [event.key, event.stageId, event.id]);
@@ -1179,7 +1446,7 @@
 
     const result = [...existingEvents];
     const finalIndex = result.findIndex(isFinalEvent);
-    if (finalIndex !== -1) {
+    if (finalIndex !== -1 && newStages.length) {
       const final = result[finalIndex];
       result.splice(finalIndex, 1, ...newStages, {
         ...final,
@@ -1214,8 +1481,18 @@
   ) {
     const form =
       collectForm();
+    const syncStages = inpSyncStages?.checked === true;
+    const expectedRevision = editingId ? loadedRevision : null;
 
+    if (form.type === "season") {
+      form.stagePlan = validatedStagePlan(form);
+      form.startDt = new Date(Math.min(...form.stagePlan.map(stage => +stage.startDt)));
+      form.finishDt = new Date(Math.max(...form.stagePlan.map(stage => +stage.finishDt)));
+      form.lakeId = form.stagePlan[0].lake.id;
+      form.price = form.stagePlan[0].payment.price;
+    }
     validateForm(form);
+    const seasonRankingConfig = collectSeasonRankingConfig(form, !editingId);
 
     /*
      * ЩЕ РАЗ ВИЗНАЧАЄМО ПЕРЕД SAVE.
@@ -1267,6 +1544,7 @@
         .collection("competitions")
         .doc(compId);
 
+    const writeToken = db.collection("competitions").doc().id;
     const lake = selectedLake(form.lakeId);
 
     const reg =
@@ -1279,7 +1557,7 @@
         ),
 
       price:
-        form.price,
+        form.payEnabled ? form.price : null,
 
       currency:
         form.currency ||
@@ -1319,6 +1597,7 @@
 
     const data = {
       compId,
+      adminEditToken: writeToken,
 
       type:
         form.type,
@@ -1450,25 +1729,82 @@
       if (editingId && !snapshot.exists) {
         throw new Error("Змагання більше не існує.");
       }
+      if (editingId && (expectedRevision === null ||
+          expectedRevision !== competitionRevision(previous))) {
+        throw new Error("Змагання вже змінено в іншому вікні. Перевибери його й перевір правки перед збереженням.");
+      }
       if (snapshot.exists && (previous.type || "season") !== form.type) {
         throw new Error("Тип збереженого змагання змінити не можна.");
       }
 
+      if (snapshot.exists && (previous.entryType || previous.engine?.entryType ||
+          entryTypeFromFormat(previous.format || previous.engine?.baseFormat))
+          .toLowerCase() !== entryType) {
+        throw new Error("Змінити TEAM/SOLO після збереження не можна: це впливає на облік учасників.");
+      }
+
       const existingEvents = Array.isArray(previous.events) ? previous.events : [];
-      const events = buildEvents({ ...form, entryType }, reg, payment, existingEvents);
+      const syncedEvents = form.type === "season" && syncStages
+        ? existingEvents.map(event => syncInheritedEvent(event, previous, data))
+        : existingEvents;
+      let events = buildEvents({ ...form, entryType }, reg, payment, syncedEvents);
+      if (form.stagePlan) {
+        let index = 0;
+        events = events.map(event => {
+          const stage = isFinalEvent(event) ? form.stagePlan.find(row => row.id === "final") : form.stagePlan[index++];
+          if (!stage) throw new Error("Не вдалося зіставити налаштування етапу.");
+          const startAt = fb.firestore.Timestamp.fromDate(stage.startDt);
+          const finishAt = fb.firestore.Timestamp.fromDate(stage.finishDt);
+          const previousStart = timestampToDate(stage.saved?.startAt || stage.saved?.schedule?.startAt || stage.saved?.startDate);
+          const startChanged = !previousStart || dateTimeLocal(previousStart) !== dateTimeLocal(stage.startDt);
+          const registration = !startChanged && stage.saved?.registration
+            ? event.registration : event.registration?.mode === "manual" && stage.saved?.registration?.mode === "manual"
+              ? event.registration : registrationDates({ ...form, startDt: stage.startDt });
+          const status = registrationStatus(registration);
+          const stagePayment = { ...(event.payment ?? {}), ...stage.payment };
+          const priorPayment = stage.saved?.payment;
+          if (priorPayment && !syncStages) {
+            stagePayment.currency = priorPayment.currency || stagePayment.currency;
+            stagePayment.details = priorPayment.details ?? stagePayment.details;
+          }
+          return { ...event, lake: stage.lake, lakeId: stage.lake.id, lakeName: stage.lake.name,
+            startAt, finishAt, schedule: { ...(event.schedule ?? {}), startAt, finishAt,
+              durationHours: Number(((stage.finishDt - stage.startDt) / 3600000).toFixed(2)) },
+            registration, status, isOpen: status === "open",
+            payment: stagePayment, price: stagePayment.price, payEnabled: stagePayment.enabled,
+            currency: stagePayment.currency, payDetails: stagePayment.details
+          };
+        });
+      }
       const update = { ...data };
+      if (seasonRankingConfig) update.seasonRankingConfig = seasonRankingConfig;
 
       if (!snapshot.exists) {
         update.createdAt = fb.firestore.FieldValue.serverTimestamp();
       }
-      if (!snapshot.exists || events.length !== existingEvents.length) {
+      if (!snapshot.exists || events.length !== existingEvents.length ||
+          events.some((event, index) => event !== existingEvents[index])) {
         update.events = events;
       }
 
       transaction.set(ref, update, { merge: true });
     });
 
-    if (!isEditMode) currentSavedCompId = compId;
+    if (!isEditMode) {
+      currentSavedCompId = compId;
+      clearDraft();
+    } else if (selCompetition?.value === compId && loadedRevision === expectedRevision) {
+      loadedRevision = null;
+      try {
+        const saved = (await ref.get({ source: "server" })).data() || {};
+        if (selCompetition?.value === compId && loadedRevision === null &&
+            saved.adminEditToken === writeToken) {
+          loadedRevision = competitionRevision(saved);
+        }
+      } catch (error) {
+        console.warn("Збережено, але нову версію форми не вдалося перевірити.", error);
+      }
+    }
 
     clearCompetitionCaches();
 
@@ -1482,8 +1818,12 @@
   async function loadCompetition(
     compId
   ) {
-    if (!compId) return;
+    const generation = ++loadGeneration;
     currentSavedCompId = "";
+    loadedRevision = null;
+    if (inpSyncStages) inpSyncStages.checked = false;
+    stageEditsLocked = true;
+    if (!compId) { savedStages = []; stageDraft.clear(); renderSeasonPlan(false); return; }
 
     const snap =
       await db
@@ -1497,7 +1837,7 @@
       );
     }
 
-    if (selCompetition?.value !== compId) return;
+    if (generation !== loadGeneration || selCompetition?.value !== compId) return;
 
     const data = snap.data() || {};
     const events = Array.isArray(data.events) ? data.events : [];
@@ -1566,6 +1906,8 @@
       hasFinal:
         events.length ? events.some(isFinalEvent) : data.hasFinal === true,
 
+      seasonRankingConfig: data.seasonRankingConfig,
+
       regMode:
         reg.mode ||
         data.regMode ||
@@ -1603,6 +1945,9 @@
         ""
     });
 
+    stageEditsLocked = false;
+    setSavedSeasonPlan(events, data);
+    renderSeasonPlan(false);
     await activateFormat(
       data.format ||
       data.engine?.baseFormat ||
@@ -1610,8 +1955,9 @@
       data.engine || {}
     );
 
-    if (selCompetition?.value !== compId) return;
+    if (generation !== loadGeneration || selCompetition?.value !== compId) return;
     currentSavedCompId = compId;
+    loadedRevision = competitionRevision(data);
 
     setSeasonVisibility();
     updateDurationUI();
@@ -1628,6 +1974,8 @@
 
   async function loadCompetitionsList() {
     if (!selCompetition) return;
+    ++loadGeneration;
+    currentSavedCompId = "";
 
     selCompetition.innerHTML =
       '<option value="">Завантаження…</option>';
@@ -1694,23 +2042,33 @@
       );
     }
 
-    await db
-      .collection("settings")
-      .doc("app")
-      .set(
-        {
-          activeCompetitionId:
-            compId,
+    const ref = db.collection("competitions").doc(compId);
+    const settingsRef = db.collection("settings").doc("app");
 
-          updatedAt:
-            fb.firestore
-              .FieldValue
-              .serverTimestamp()
-        },
-        {
-          merge: true
-        }
-      );
+    await db.runTransaction(async tx => {
+      const [snap, settings] = await Promise.all([tx.get(ref), tx.get(settingsRef)]);
+      if (!snap.exists) throw new Error("Змагання більше не існує.");
+
+      const current = settings.data() || {};
+      const currentKey = normalize(current.activeKey || current.activeStageResultsId);
+      if (activeCompetitionId(current) === compId &&
+          (!currentKey || currentKey.startsWith(`${compId}__`))) return;
+
+      const competition = snap.data() || {};
+      const first = (Array.isArray(competition.events) ? competition.events : [])
+        .filter(event => !isFinalEvent(event))
+        .sort((a, b) => (Number(a.order) || 0) - (Number(b.order) || 0))[0];
+      const stageId = first?.key || first?.stageId || first?.id ||
+        (competition.type === "oneoff" ? "main" : "stage-1");
+      tx.set(settingsRef, {
+        ...clearActiveSelection(),
+        activeCompetitionId: compId,
+        activeStageId: stageId,
+        activeStageTitle: first?.title || first?.name || "",
+        liveClosed: false,
+        updatedAt: fb.firestore.FieldValue.serverTimestamp()
+      }, { merge: true });
+    });
 
     clearCompetitionCaches();
   }
@@ -1719,110 +2077,74 @@
   // DELETE
   // =========================================================
 
-  function belongsToCompetition(
-    doc,
-    compId
-  ) {
-    const data =
-      doc.data() || {};
-
-    return (
-      doc.id === compId ||
-      doc.id.startsWith(
-        `${compId}__`
-      ) ||
-      doc.id.startsWith(
-        `${compId}||`
-      ) ||
-      normalize(
-        data.competitionId
-      ) === compId ||
-      normalize(
-        data.compId
-      ) === compId
-    );
+  function activeCompetitionId(settings) {
+    return settings.activeCompetitionId || settings.activeCompetition ||
+      settings.competitionId || "";
   }
 
-  async function deleteRefs(refs) {
-    for (
-      let i = 0;
-      i < refs.length;
-      i += 400
-    ) {
-      const batch =
-        db.batch();
+  function clearActiveSelection() {
+    return {
+      activeCompetitionId: "", activeCompetition: "", competitionId: "",
+      activeStageId: "", stageId: "", activeStageTitle: "",
+      activeKey: "", activeStageResultsId: "", liveClosed: true
+    };
+  }
 
-      refs
-        .slice(i, i + 400)
-        .forEach(ref =>
-          batch.delete(ref)
-        );
+  function belongsToCompetition(doc, compId) {
+    const data = doc.data() || {};
+    const ownerIds = [data.competitionId, data.compId].map(normalize).filter(Boolean);
+    if (ownerIds.length) return ownerIds.every(id => id === compId);
+    return doc.id === compId || doc.id.startsWith(`${compId}__`) ||
+      doc.id.startsWith(`${compId}||`);
+  }
 
-      await batch.commit();
+  async function ownedDocuments(collection, compId) {
+    const key = fb.firestore.FieldPath.documentId();
+    // The upper bound increments the last ASCII separator. It includes
+    // all suffixes, not just those lexically before a Unicode sentinel.
+    const queries = [
+      collection.where("compId", "==", compId),
+      collection.where("competitionId", "==", compId),
+      collection.where(key, "==", compId),
+      collection.where(key, ">=", `${compId}__`).where(key, "<", `${compId}_${String.fromCharCode(96)}`),
+      collection.where(key, ">=", `${compId}||`).where(key, "<", `${compId}|}`)
+    ];
+    const matches = new Map();
+    for (const snap of await Promise.all(queries.map(query =>
+      query.limit(399).get({ source: "server" })))) {
+      if (snap.size >= 399) {
+        throw new Error("Забагато пов’язаних документів для безпечного видалення через адмінпанель.");
+      }
+      for (const doc of snap.docs) {
+        if (belongsToCompetition(doc, compId)) matches.set(doc.id, doc);
+      }
     }
-
-    return refs.length;
+    return [...matches.values()];
   }
 
-  async function cleanupCollection(
-    name,
-    compId
-  ) {
-    const snap =
-      await db
-        .collection(name)
-        .get();
+  async function relatedDocuments(compId) {
+    const collections = [
+      "registrations", "registrations_deleted", "public_participants", "weighings",
+      "judgeTokens", "mealOrders", "mealSettings", "mealPublicOrders",
+      "mealPublicOrderEvents", "stages", "stageResults"
+    ];
+    const groups = await Promise.all([
+      db.collection("competitions").doc(compId).collection("stages")
+        .get({ source: "server" }).then(snap => snap.docs.map(doc => doc.ref)),
+      ...collections.map(async name => {
+        const docs = await ownedDocuments(db.collection(name), compId);
+        if (name !== "stageResults") return docs.map(doc => doc.ref);
+        if (docs.some(doc => doc.data()?.retainedForSectorHistory === true)) {
+          throw new Error("Результати цього закритого змагання збережено в історії. Видалення заблоковано.");
+        }
 
-    return deleteRefs(
-      snap.docs
-        .filter(doc =>
-          belongsToCompetition(
-            doc,
-            compId
-          )
-        )
-        .map(doc => doc.ref)
-    );
-  }
-
-  async function deleteStageResults(
-    compId
-  ) {
-    const snap =
-      await db
-        .collection("stageResults")
-        .get();
-
-    const docs =
-      snap.docs.filter(doc =>
-        belongsToCompetition(
-          doc,
-          compId
-        )
-      );
-
-    let deleted = 0;
-
-    for (const doc of docs) {
-      const teams =
-        await doc.ref
-          .collection("teams")
-          .get();
-
-      deleted +=
-        await deleteRefs(
-          teams.docs.map(
-            item => item.ref
-          )
-        );
-    }
-
-    deleted +=
-      await deleteRefs(
-        docs.map(doc => doc.ref)
-      );
-
-    return deleted;
+        const teams = await Promise.all(docs.map(doc =>
+          doc.ref.collection("teams").get({ source: "server" })));
+        return [...teams.flatMap(snap => snap.docs.map(doc => doc.ref)),
+          ...docs.map(doc => doc.ref)];
+      })
+    ]);
+    return groups.flat();
   }
 
   async function deleteCompetition(
@@ -1876,65 +2198,56 @@
       );
     }
 
-    let deleted = 0;
+    const refs = await relatedDocuments(compId);
+    if (!oneoff && refs.length) {
+      throw new Error("Сезон має пов’язані дані. Видалення заблоковано, щоб їх зберегти.");
+    }
+    if (!oneoff) {
+      const year = normalize(competition.year);
+      if (!/^\d{4}$/.test(year)) {
+        throw new Error("Неможливо перевірити архів: у сезону немає коректного року.");
+      }
+      const archive = await ownedDocuments(
+        db.collection("seasonResults").doc(year).collection("stages"), compId);
+      if (archive.length) {
+        throw new Error("Сезон має архівні результати. Видалення заблоковано.");
+      }
+    }
 
-    if (oneoff) {
-      for (
-        const collectionName of [
-          "registrations",
-          "registrations_deleted",
-          "public_participants",
-          "weighings",
-          "judgeTokens",
-          "mealOrders",
-          "mealSettings"
-        ]
-      ) {
-        deleted +=
-          await cleanupCollection(
-            collectionName,
-            compId
-          );
+    // Keep the parent, related documents and LIVE pointer in one commit.
+    // Large deletions need an explicit maintenance workflow, not partial batches.
+    if (refs.length > 398) {
+      throw new Error("Забагато пов’язаних документів для безпечного видалення через адмінпанель.");
+    }
+    const settingsRef = db.collection("settings").doc("app");
+    await db.runTransaction(async tx => {
+      const [current, settings] = await Promise.all([tx.get(ref), tx.get(settingsRef)]);
+      if (!current.exists) throw new Error("Змагання більше не існує.");
+      const latest = current.data() || {};
+      if (competitionRevision(latest) !== competitionRevision(competition) ||
+          latest.type !== competition.type) {
+        throw new Error("Змагання змінилося. Онови список перед видаленням.");
       }
 
-      deleted +=
-        await deleteStageResults(
-          compId
-        );
-    }
-
-    await ref.delete();
-
-    deleted++;
-
-    const settingsRef =
-      db
-        .collection("settings")
-        .doc("app");
-
-    const settingsSnap =
-      await settingsRef.get();
-
-    if (
-      settingsSnap.data()
-        ?.activeCompetitionId ===
-      compId
-    ) {
-      await settingsRef.set(
-        {
-          activeCompetitionId:
-            "",
-
-          updatedAt:
-            fb.firestore
-              .FieldValue
-              .serverTimestamp()
-        },
-        {
-          merge: true
-        }
-      );
-    }
+      for (const related of refs) tx.delete(related);
+      tx.delete(ref);
+      const selection = settings.data() || {};
+      const pointsAtCompetition = [selection.activeKey, selection.activeStageResultsId]
+        .some(key => normalize(key).startsWith(`${compId}__`));
+      const activeId = activeCompetitionId(selection);
+      if (activeId === compId || (!activeId && pointsAtCompetition)) {
+        tx.set(settingsRef, {
+          ...clearActiveSelection(),
+          updatedAt: fb.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      } else if (pointsAtCompetition) {
+        tx.set(settingsRef, {
+          activeKey: "", activeStageResultsId: "",
+          updatedAt: fb.firestore.FieldValue.serverTimestamp()
+        }, { merge: true });
+      }
+    });
+    const deleted = refs.length + 1;
 
     clearCompetitionCaches();
 
@@ -1995,6 +2308,9 @@
 
   async function resetForm() {
     clearDraft();
+    stageDraft = new Map();
+    savedStages = [];
+    stageRows.replaceChildren();
 
     currentSavedCompId = "";
 
@@ -2037,6 +2353,9 @@
       inpHasFinal.value =
         "yes";
     }
+
+    if (inpQualifyingBestCount) inpQualifyingBestCount.value = "";
+    if (inpFinalistCount) inpFinalistCount.value = "";
 
     if (inpRegMode) {
       inpRegMode.value =
@@ -2087,6 +2406,32 @@
   // =========================================================
 
   function bindUI() {
+    stageRows.addEventListener("input", () => { collectStageInputs(); updateStagePaymentUI(); saveDraft(); });
+    stageRows.addEventListener("change", event => {
+      collectStageInputs();
+      if (event.target.dataset.field === "lake") {
+        const row = event.target.closest("[data-round]");
+        const box = [...bulkStageTargets.querySelectorAll("input")].find(i => i.value === row.dataset.round);
+        const title = row.querySelector("legend").textContent;
+        const name = event.target.value ? " · " + event.target.selectedOptions[0].text : "";
+        if (box) box.nextSibling.textContent = " " + title + name;
+      }
+      updateStagePaymentUI(); saveDraft();
+    });
+    $("applyStagePrice").addEventListener("click", () => {
+      const price = stagePrice($("bulkStagePrice").value);
+      const selected = [...bulkStageTargets.querySelectorAll("input:checked")].map(i => i.value);
+      const message = $("bulkStageMessage");
+      if (price === null || !selected.length) {
+        message.textContent = "Вкажи суму та вибери хоча б одне змагання.";
+        return;
+      }
+      collectStageInputs();
+      for (const id of selected) stageDraft.set(id, { ...stageDraft.get(id), price: String(price), enabled: true });
+      renderSeasonPlan(false);
+      message.textContent = "Внесок застосовано до " + selected.length + " із вибраних змагань.";
+      saveDraft();
+    });
     if (tabCreate) {
       tabCreate.onclick =
         () => gotoMode(false);
@@ -2124,6 +2469,8 @@
       inpFinishAt,
       inpStagesCount,
       inpHasFinal,
+      inpQualifyingBestCount,
+      inpFinalistCount,
       inpRegMode,
       inpRegOpen,
       inpRegClose,
@@ -2135,6 +2482,8 @@
       .filter(Boolean)
       .forEach(el => {
         const handler = () => {
+          updateSeasonRankingUI();
+          if ([inpStagesCount, inpHasFinal, inpPayEnabled].includes(el)) renderSeasonPlan();
           updateDurationUI();
           updateRegUI();
           saveDraft();
@@ -2157,22 +2506,26 @@
         resetForm;
     }
 
+    const showLoadError = error => {
+      setStatus("Помилка завантаження ❌");
+      setMsg(`<span class="err">❌ ${esc(error.message)}</span>`);
+    };
+
     if (btnReloadList) {
-      btnReloadList.onclick =
-        loadCompetitionsList;
+      btnReloadList.onclick = () => {
+        if (!saveInProgress) loadCompetitionsList().catch(showLoadError);
+      };
     }
 
     if (selCompetition) {
-      selCompetition.onchange =
-        async () => {
-          if (
-            selCompetition.value
-          ) {
-            await loadCompetition(
-              selCompetition.value
-            );
-          }
-        };
+      selCompetition.onchange = async () => {
+        const id = selCompetition.value;
+        try {
+          await loadCompetition(id);
+        } catch (error) {
+          if (selCompetition.value === id) showLoadError(error);
+        }
+      };
     }
 
     if (btnSave) {
@@ -2293,6 +2646,9 @@
     if (btnDelete) {
       btnDelete.onclick =
         async () => {
+          if (saveInProgress) return;
+          saveInProgress = true;
+          btnDelete.disabled = true;
           try {
             const id =
               selCompetition?.value;
@@ -2312,14 +2668,21 @@
                 id
               );
 
-            await loadCompetitionsList();
+            let refreshFailed = false;
+            try {
+              await loadCompetitionsList();
+            } catch (error) {
+              refreshFailed = true;
+              console.warn("Змагання видалено, але список не оновився.", error);
+            }
 
             setStatus(
               "Видалено ✅"
             );
 
             setMsg(
-              `<span class="ok">✅ Видалено.</span> Документів: ${count}`
+              `<span class="ok">✅ Видалено.</span> Документів: ${count}` +
+              (refreshFailed ? " Не вдалося оновити список. Натисни «Оновити»." : "")
             );
 
           } catch (error) {
@@ -2332,6 +2695,9 @@
                 error.message
               )}</span>`
             );
+          } finally {
+            saveInProgress = false;
+            btnDelete.disabled = false;
           }
         };
     }
@@ -2373,7 +2739,13 @@
           void loadLakes();
 
           if (isEditMode) {
-            await loadCompetitionsList();
+            try {
+              await loadCompetitionsList();
+            } catch (error) {
+              setStatus("Помилка завантаження ❌");
+              setDebug(error.message);
+              return;
+            }
 
             const compId =
               url.searchParams.get(
@@ -2387,9 +2759,12 @@
               selCompetition.value =
                 compId;
 
-              await loadCompetition(
-                compId
-              );
+              try {
+                await loadCompetition(compId);
+              } catch (error) {
+                setStatus("Помилка завантаження ❌");
+                setDebug(error.message);
+              }
             }
 
           } else {
@@ -2398,6 +2773,7 @@
 
             if (draft) {
               applyForm(draft);
+              renderSeasonPlan(false);
 
               await activateFormat(
                 draft.format ||

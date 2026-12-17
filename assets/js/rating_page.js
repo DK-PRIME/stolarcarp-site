@@ -23,13 +23,13 @@
 // • показуються всі заархівовані ВІДБІРКОВІ етапи;
 // • кількість колонок етапів динамічна;
 // • бал за етап = місце команди у своїй зоні;
-// • у рейтинг ідуть 2 найкращі результати;
+// • кількість найкращих результатів задає турнір (типово 2);
 // • відсутній результат = 8 балів;
 // • сортування:
 //      1) сума 2 кращих балів ↑
 //      2) загальна вага ↓
 //      3) Big Fish ↓
-// • TOP 18 = право на фінал;
+// • кількість місць у фіналі задає турнір (типово 18);
 // • teamId зберігається у payload для автоматизації finalInvites.
 //
 // =========================================================
@@ -44,9 +44,9 @@
   // SETTINGS
   // =========================================================
 
-  const TOP_COUNT = 18;
+  let TOP_COUNT = 18;
 
-  const BEST_COUNT = 2;
+  let BEST_COUNT = 2;
 
   const ABSENT_POINTS = 8;
 
@@ -2413,10 +2413,10 @@
     db,
     rating
   ) {
-    const regularStages =
-      getRegularArchivedStages(
-        rating
-      );
+    const cfg = rating.seasonRankingConfig;
+    TOP_COUNT = Number.isInteger(cfg?.finalistCount) && cfg.finalistCount > 0 ? cfg.finalistCount : 18;
+    BEST_COUNT = Number.isInteger(cfg?.qualifyingBestCount) && cfg.qualifyingBestCount > 0 ? cfg.qualifyingBestCount : 2;
+    const regularStages = getRegularArchivedStages(rating);
 
     const rawTeams =
       Array.isArray(
@@ -2535,8 +2535,8 @@
       seasonYear:
         SEASON_YEAR,
 
-      topCount:
-        TOP_COUNT,
+      topCount: TOP_COUNT,
+      bestCount: BEST_COUNT,
 
       regularStages,
 
@@ -2552,6 +2552,10 @@
     payload,
     offline = false
   ) {
+    TOP_COUNT = payload.topCount || 18;
+    BEST_COUNT = payload.bestCount || 2;
+    document.querySelectorAll("[data-qualifying-count]").forEach(el => { el.textContent = String(BEST_COUNT); });
+    document.querySelectorAll("[data-finalist-count]").forEach(el => { el.textContent = String(TOP_COUNT); });
     const rows =
       Array.isArray(
         payload.rows

@@ -45,17 +45,17 @@
 //      3. більша загальна вага;
 //      4. більший Big Fish;
 //
-// • TOP-18 доступних команд -> invited;
+// • ліміті фіналу доступних команд -> invited;
 //
 // • всі наступні -> reserve;
 //
 // • declined:
 //      - не повертається автоматично;
-//      - не займає місце у TOP-18;
+//      - не займає місце у ліміті фіналу;
 //
 // • confirmed:
 //      - не скидається автоматично;
-//      - займає місце у TOP-18;
+//      - займає місце у ліміті фіналу;
 //
 // • якщо finalist declined:
 //      наступна команда з рейтингу
@@ -90,9 +90,9 @@
   // CONFIG
   // =========================================================
 
-  const TOP_COUNT = 18;
+  const DEFAULT_FINALIST_COUNT = 18;
 
-  const BEST_COUNT = 2;
+  const DEFAULT_BEST_COUNT = 2;
 
   const ABSENT_POINTS = 8;
 
@@ -336,10 +336,7 @@
         stage.id
       );
 
-    const match =
-      raw.match(
-        /(\d+)/
-      );
+    const match = raw.match(/(?:stage[-_ ]*)?(\d+)$/i);
 
     return match
       ? Number(
@@ -348,8 +345,28 @@
       : 999999;
   }
 
+  function seasonRankingConfig(rating, finalInfo) {
+    const ratingSource = normalize(rating?.competitionId);
+    const config = !ratingSource || ratingSource === finalInfo.competitionId
+      ? rating?.seasonRankingConfig || finalInfo.seasonRankingConfig
+      : finalInfo.seasonRankingConfig;
+    const sane = (value, fallback) =>
+      Number.isSafeInteger(value) && value > 0 ? value : fallback;
+    return {
+      qualifyingBestCount: sane(config?.qualifyingBestCount, DEFAULT_BEST_COUNT),
+      finalistCount: sane(config?.finalistCount, DEFAULT_FINALIST_COUNT)
+    };
+  }
+
+  function regularStageSource(item) {
+    const id = typeof item === "string" ? item : item?.stageDocId || item?.id;
+    const explicit = normalize(item?.compId || item?.competitionId);
+    const separator = typeof id === "string" ? id.lastIndexOf("__") : -1;
+    return explicit || (separator > 0 ? id.slice(0, separator) : "");
+  }
+
   function getRegularArchivedStages(
-    rating
+    rating, competitionId
   ) {
     const archived =
       Array.isArray(
@@ -358,8 +375,20 @@
         ? rating.archivedStages
         : [];
 
+    const hasOtherSources = archived.some(item => {
+      const source = regularStageSource(item);
+      return source && source !== competitionId;
+    });
+    const unique = new Set();
     return archived
-
+      .filter(item => {
+        const source = regularStageSource(item);
+        if (competitionId && (source ? source !== competitionId : hasOtherSources)) return false;
+        const id = normalize(typeof item === "string" ? item : item?.stageDocId || item?.id);
+        if (!id || unique.has(id)) return false;
+        unique.add(id);
+        return true;
+      })
       .map(
         item => {
 
@@ -390,7 +419,8 @@
                 "",
 
               isFinal:
-                false
+                false,
+              allowLegacyKey: !hasOtherSources
             };
 
             stage.isFinal =
@@ -437,7 +467,8 @@
 
             isFinal:
               item?.isFinal ===
-              true
+              true,
+            allowLegacyKey: !hasOtherSources
           };
 
           stage.isFinal =
@@ -956,9 +987,7 @@
       stages[
         stage.stageDocId
       ] ||
-      stages[
-        stage.stageId
-      ] ||
+      (stage.allowLegacyKey !== false && stages[stage.stageId]) ||
       null;
 
     if (
@@ -1005,7 +1034,8 @@
   function calculateTeamRating(
     team,
     regularStages,
-    archiveMaps
+    archiveMaps,
+    qualifyingBestCount = DEFAULT_BEST_COUNT
   ) {
     /*
      * Результат кожного
@@ -1105,7 +1135,7 @@
     const counted =
       sorted.slice(
         0,
-        BEST_COUNT
+        qualifyingBestCount
       );
 
     const ratingPoints =
@@ -1220,11 +1250,13 @@
 
   async function buildSeasonRanking(
     seasonYear,
-    rating
+    rating,
+    finalInfo,
+    config
   ) {
     const regularStages =
       getRegularArchivedStages(
-        rating
+        rating, finalInfo.competitionId
       );
 
     if (
@@ -1318,7 +1350,8 @@
               calculateTeamRating(
                 team,
                 regularStages,
-                archiveMaps
+                archiveMaps,
+                config.qualifyingBestCount
               );
 
             return {
@@ -1559,7 +1592,11 @@
         );
 
       if (
-        found
+        found &&
+        (!normalize(found.data?.seasonYear || found.data?.year) ||
+         normalize(found.data?.seasonYear || found.data?.year) === year) &&
+        (!clean(found.data?.competitionType || found.data?.type) ||
+         clean(found.data?.competitionType || found.data?.type) === "season")
       ) {
         const finalEvent =
           getFinalEvent(
@@ -1572,6 +1609,7 @@
           return {
             competitionId:
               found.id,
+            seasonRankingConfig: found.data.seasonRankingConfig,
 
             finalStageId:
               normalize(
@@ -1583,6 +1621,7 @@
           };
         }
       }
+      return null;
     }
 
     // ---------------------------------------------------------
@@ -1608,7 +1647,7 @@
 
           const type =
             normalize(
-              item.data?.type
+              item.data?.competitionType || item.data?.type
             ).toLowerCase();
 
           /*
@@ -1649,6 +1688,7 @@
       return {
         competitionId:
           candidate.id,
+        seasonRankingConfig: candidate.data.seasonRankingConfig,
 
         finalStageId:
           normalize(
@@ -1781,10 +1821,11 @@
   function buildDesiredRows(
     seasonYear,
     ranking,
-    existing
+    existing,
+    finalistCount = DEFAULT_FINALIST_COUNT
   ) {
-    let occupied =
-      0;
+    // Every retained confirmed team takes a seat, even if no longer ranked.
+    let occupied = [...existing.values()].filter(row => clean(row?.status) === "confirmed").length;
 
     const rows =
       [];
@@ -1820,7 +1861,7 @@
          * Автоматично назад
          * у invited команда не потрапляє.
          *
-         * Місце у TOP-18
+         * Місце у ліміті фіналу
          * declined НЕ займає.
          */
         if (
@@ -1838,7 +1879,7 @@
         /*
          * Confirmed зберігається.
          *
-         * Місце у TOP-18 займає.
+         * Місце у ліміті фіналу займає.
          */
         else if (
           oldStatus ===
@@ -1846,9 +1887,6 @@
         ) {
           status =
             "confirmed";
-
-          occupied +=
-            1;
         }
 
         // -----------------------------------------------------
@@ -1857,7 +1895,7 @@
 
         else if (
           occupied <
-          TOP_COUNT
+          finalistCount
         ) {
           status =
             "invited";
@@ -2145,28 +2183,6 @@
       );
 
       // =====================================================
-      // BUILD RANKING
-      // =====================================================
-
-      const ranking =
-        await buildSeasonRanking(
-          year,
-          rating
-        );
-
-      if (
-        !ranking.length
-      ) {
-        console.warn(
-          LOG,
-          year,
-          "рейтинг порожній або ще немає заархівованих відбіркових етапів."
-        );
-
-        return;
-      }
-
-      // =====================================================
       // FIND FINAL
       // =====================================================
 
@@ -2188,6 +2204,27 @@
         return;
       }
 
+      const config = seasonRankingConfig(rating, finalInfo);
+      const ranking =
+        await buildSeasonRanking(
+          year,
+          rating,
+          finalInfo,
+          config
+        );
+
+      if (
+        !ranking.length
+      ) {
+        console.warn(
+          LOG,
+          year,
+          "рейтинг порожній або ще немає заархівованих відбіркових етапів."
+        );
+
+        return;
+      }
+
       // =====================================================
       // CURRENT DATA
       // =====================================================
@@ -2197,6 +2234,14 @@
           year
         );
 
+      if ([...existing.values()].some(row => {
+        const storedCompetition = normalize(row?.competitionId);
+        return storedCompetition && storedCompetition !== finalInfo.competitionId;
+      })) {
+        console.warn(LOG, year, "У цьому році вже є запрошення іншого змагання. Синхронізацію пропущено.");
+        return;
+      }
+
       // =====================================================
       // CALCULATE STATUS
       // =====================================================
@@ -2205,7 +2250,8 @@
         buildDesiredRows(
           year,
           ranking,
-          existing
+          existing,
+          config.finalistCount
         );
 
       const seasonRef =
@@ -2274,7 +2320,10 @@
             finalInfo.finalStageId,
 
           topCount:
-            TOP_COUNT,
+            config.finalistCount,
+
+          qualifyingBestCount:
+            config.qualifyingBestCount,
 
           teamsCount:
             desiredRows.length,

@@ -382,6 +382,37 @@
     ) || null;
   }
 
+  function recordedLake(data) {
+    return normalizeLakeId(firstDefined(data?.lakeId, data?.lake?.id, data?.waterbodyId));
+  }
+
+  // New seasons explicitly bind the venue to each event. On older seasons
+  // retain the venue already recorded for the stage; the season is a fallback.
+  function stageVenue(competition, stageKey, stage = {}) {
+    const eventLake = recordedLake(findCompetitionEvent(competition, stageKey));
+    const savedLake = recordedLake(stage);
+    if (eventLake && savedLake && eventLake !== savedLake) {
+      throw new Error("Водойма етапу відрізняється від уже записаної у зважуваннях. Дані не змінено.");
+    }
+    return { configured: eventLake || savedLake, fallback: recordedLake(competition) };
+  }
+
+  function checkMapVenue(map, venue) {
+    if (!venue.configured || !map?.exists) return;
+    const mapLake = recordedLake(map);
+    if (mapLake && mapLake !== venue.configured) {
+      throw new Error("Карта секторів належить іншій водоймі. Перевір водойму етапу й карту. Дані не змінено.");
+    }
+  }
+
+  function archiveVenue(rows, venue) {
+    const lakes = new Set(rows.map(recordedLake).filter(Boolean));
+    if (lakes.size > 1 || (venue.configured && [...lakes].some(lake => lake !== venue.configured))) {
+      throw new Error("У результатах етапу різні водойми. Архів не змінено.");
+    }
+    return venue.configured || [...lakes][0] || venue.fallback;
+  }
+
   function resolveCompetitionEntryType(
     competition,
     stageKey
@@ -700,8 +731,10 @@
     competition,
     map,
     zone,
-    sector
+    sector,
+    venue = {}
   ) {
+    checkMapVenue(map, venue);
     const fromRegistration =
       lakeInfoFromRegistration(
         registration,
@@ -712,6 +745,14 @@
 
     const fromMap =
       map?.byDrawKey?.get(key) || null;
+
+    const rowLake = recordedLake(registration);
+    if (venue.configured && ((rowLake && rowLake !== venue.configured &&
+        fromRegistration.lakeSectorNumber !== null) ||
+        (recordedLake(fromMap) && recordedLake(fromMap) !== venue.configured))) {
+      throw new Error(`Сектор ${key} належить іншій водоймі. Дані не змінено.`);
+    }
+    if (venue.configured) fromRegistration.lakeId = venue.configured;
 
     // Якщо сектор указано в реєстрації,
     // перевіряємо відповідність із картою.
@@ -750,6 +791,7 @@
     if (fromMap) {
       return {
         ...fromMap,
+        lakeId: venue.configured || fromMap.lakeId || fromRegistration.lakeId,
         lakeSectorSource: "sectorMap"
       };
     }
@@ -1086,61 +1128,26 @@
     return `${match[1]}${Number(match[2]) + 1}`;
   }
 
-  async function getNextStageInfo(
-    compId,
-    currentStageKey
-  ) {
-    const info = await getCompetitionInfo(
-      compId,
-      true
-    );
-
-    if (!info.exists) return null;
-
-    const events = Array.isArray(info.data.events)
-      ? info.data.events
-      : [];
-
+  function nextStageInfo(data, currentStageKey) {
+    const events = Array.isArray(data.events) ? data.events : [];
     if (events.length) {
-      const stages = events.map(
-        (event, index) => ({
-          key: eventKey(event, index),
-          title: eventTitle(event, index)
-        })
-      );
-
-      const index = stages.findIndex(
-        stage => stage.key === currentStageKey
-      );
-
-      if (index >= 0) {
-        return stages[index + 1]
-          ? {
-              ...stages[index + 1],
-              source: "events"
-            }
-          : null;
-      }
-
-      // Якщо events існують, але поточний
-      // етап не знайдено, не вигадуємо наступний.
-      throw new Error(
-        `Етап ${currentStageKey} відсутній ` +
-        `у competitions/${compId}.events.`
-      );
+      const stages = events.map((event, index) => ({
+        key: eventKey(event, index),
+        title: eventTitle(event, index)
+      }));
+      const index = stages.findIndex(stage => stage.key === currentStageKey);
+      if (index < 0) throw new Error(`Етап ${currentStageKey} відсутній у збереженому календарі.`);
+      return stages[index + 1] || null;
     }
-
-    const fallback = fallbackNextStageKey(
-      currentStageKey
-    );
-
-    return fallback
-      ? {
-          key: fallback,
-          title: fallback,
-          source: "fallback"
-        }
-      : null;
+    if (isFinalStage(data, currentStageKey)) return null;
+    const count = Number(data.stagesCount);
+    const index = Number(/(\d+)$/.exec(currentStageKey)?.[1]);
+    if (!Number.isInteger(count) || count < 1 || !Number.isInteger(index) || index < 1 || index > count) {
+      throw new Error("Немає перевіреного порядку етапів. Перевір календар сезону перед очищенням.");
+    }
+    if (index === count) return data.hasFinal === true ? { key: "final", title: "Фінал" } : null;
+    const key = fallbackNextStageKey(currentStageKey);
+    return { key, title: key };
   }
 
   // =====================================================
@@ -1303,6 +1310,7 @@
     const info = await getCompetitionInfo(compId);
 
     const competition = info.data || {};
+    const venue = stageVenue(competition, stageKey);
 
     currentEntryType =
       resolveCompetitionEntryType(
@@ -1344,30 +1352,27 @@
       };
     }
 
+    checkMapVenue(sectorMap, venue);
+
     let query = db
       .collection("registrations")
       .where("competitionId", "==", compId)
       .where("status", "==", "confirmed");
 
-    if (!stageKey || stageKey === "main") {
-      query = query.where(
-        "stageId",
-        "in",
-        [null, "main"]
-      );
-    } else {
-      query = query.where(
-        "stageId",
-        "==",
-        stageKey
-      );
-    }
+    const isMain = !stageKey || stageKey === "main";
+    if (!isMain) query = query.where("stageId", "==", stageKey);
 
     const snap = await query.get();
+    // Historical one-offs stored an absent or null stageId; Firestore IN
+    // values are not a reliable substitute for that compatibility check.
+    const eligible = isMain ? snap.docs.filter(doc => {
+      const stage = doc.data()?.stageId;
+      return stage == null || stage === "" || stage === "main";
+    }) : snap.docs;
 
     const teams = (
       await Promise.all(
-        snap.docs.map(async doc => {
+        eligible.map(async doc => {
           const r = doc.data() || {};
 
           const zone = normalizeDrawZone(
@@ -1389,7 +1394,8 @@
             competition,
             sectorMap,
             zone,
-            sector
+            sector,
+            venue
           );
 
           const common = {
@@ -1529,6 +1535,9 @@
         ? snap.data() || {}
         : {};
 
+      if (data.archived === true || data.archivePending === true) return;
+
+      let changed = false;
       const teams = Array.isArray(data.teams)
         ? data.teams.slice()
         : [];
@@ -1575,14 +1584,19 @@
         };
 
         if (index >= 0) {
-          teams[index] = {
-            ...teams[index],
-            ...patch
-          };
+          if (Object.keys(patch).every(key => Object.is(teams[index][key], patch[key]))) return;
+          teams[index] = { ...teams[index], ...patch };
         } else {
           teams.push(patch);
         }
+        changed = true;
       });
+
+      if (!changed && snap.exists && data.entryType === ENTRY_SOLO) return;
+      const appSnap = await tx.get(db.collection("settings").doc("app"));
+      const app = appSnap.data() || {};
+      if (norm(app.activeCompetitionId) !== compId || norm(app.activeStageId) !== stageKey ||
+          app.liveClosed === true) return;
 
       tx.set(
         stageRef,
@@ -1615,18 +1629,45 @@
   // LOAD WEIGHING
   // =====================================================
 
+  function weighingEntityIds(team) {
+    return [...new Set([entityIdOf(team), norm(team.legacyTeamId)].filter(Boolean))];
+  }
+
+  async function documentsByIds(collection, ids) {
+    const unique = [...new Set(ids)];
+    const reads = [];
+    for (let i = 0; i < unique.length; i += 25) {
+      reads.push(collection.where(fb.firestore.FieldPath.documentId(), "in",
+        unique.slice(i, i + 25)).get({ source: "server" }));
+    }
+    return new Map((await Promise.all(reads)).flatMap(snap => snap.docs.map(doc => [doc.id, doc])));
+  }
+
+  async function prefetchWeighingRows(compId, stageKey, wNo, participants) {
+    const docId = id => weighingDocId(compId, stageKey, wNo, id);
+    const ids = participants.map(weighingEntityIds);
+    try {
+      const weighings = await documentsByIds(db.collection("weighings"),
+        ids.flatMap(keys => keys.map(docId)));
+      const missing = ids.filter(keys => !keys.some(key => weighings.has(docId(key)))).flat();
+      const teams = await documentsByIds(db.collection("stageResults")
+        .doc(stageResultsId(compId, stageKey)).collection("teams"), missing);
+      return { weighings, teams };
+    } catch (error) {
+      // Preserve compatibility if an older ruleset permits GET but not LIST.
+      console.warn("[admin-weighings] Пакетне читання недоступне:", error.message);
+      return null;
+    }
+  }
+
   async function loadTeamData(
     compId,
     stageKey,
     team,
-    wNo
+    wNo,
+    prefetched
   ) {
-    const ids = [
-      entityIdOf(team),
-      norm(team.legacyTeamId)
-    ].filter(Boolean);
-
-    const candidateIds = [...new Set(ids)];
+    const candidateIds = weighingEntityIds(team);
 
     for (const id of candidateIds) {
       const docId = weighingDocId(
@@ -1636,12 +1677,10 @@
         id
       );
 
-      const snap = await db
-        .collection("weighings")
-        .doc(docId)
-        .get();
+      const snap = prefetched ? prefetched.weighings.get(docId) :
+        await db.collection("weighings").doc(docId).get();
 
-      if (!snap.exists) continue;
+      if (!snap?.exists) continue;
 
       const data = snap.data() || {};
 
@@ -1666,14 +1705,10 @@
     );
 
     for (const id of candidateIds) {
-      const snap = await db
-        .collection("stageResults")
-        .doc(stageDocId)
-        .collection("teams")
-        .doc(id)
-        .get();
+      const snap = prefetched ? prefetched.teams.get(id) :
+        await db.collection("stageResults").doc(stageDocId).collection("teams").doc(id).get();
 
-      if (!snap.exists) continue;
+      if (!snap?.exists) continue;
 
       const data = snap.data() || {};
 
@@ -1781,7 +1816,8 @@
     teams,
     wKey,
     compId,
-    stageKey
+    stageKey,
+    prefetched
   ) {
     if (!teams.length) {
       return `
@@ -1802,7 +1838,8 @@
           compId,
           stageKey,
           team,
-          wNo
+          wNo,
+          prefetched
         );
 
         const fish = normalizeFishArray(
@@ -2188,7 +2225,7 @@
     );
 
     const identity = identityFields(team);
-    const lake = lakeFields(team);
+    const rawLake = lakeFields(team);
 
     const stats = fishStats(fish);
 
@@ -2229,18 +2266,40 @@
       const [
         stageSnap,
         canonicalSnap,
-        legacySnap
+        legacySnap,
+        settingsSnap,
+        competitionSnap
       ] = await Promise.all([
         tx.get(stageRef),
         tx.get(canonicalTeamRef),
         legacyTeamRef
           ? tx.get(legacyTeamRef)
-          : Promise.resolve(null)
+          : Promise.resolve(null),
+        tx.get(db.collection("settings").doc("app")),
+        tx.get(db.collection("competitions").doc(compId))
       ]);
 
       const stageData = stageSnap.exists
         ? stageSnap.data() || {}
         : {};
+
+      const settings = settingsSnap.data() || {};
+      const explicit = norm(settings.activeKey || settings.activeStageResultsId);
+      const currentComp = norm(settings.activeCompetitionId || settings.activeCompetition || settings.competitionId);
+      const currentStage = norm(settings.activeStageId || settings.stageId || "stage-1");
+      const isActive = explicit ? explicit === stageDocId :
+        currentComp === compId && currentStage === stageKey;
+      if (!isActive || settings.liveClosed === true || stageData.archived === true ||
+          stageData.archivePending === true) {
+        throw new Error("Етап уже змінено, закрито або архівується. Онови дані перед збереженням.");
+      }
+
+      if (!competitionSnap.exists) throw new Error("Змагання більше не існує. Дані не змінено.");
+      const venue = stageVenue(competitionSnap.data() || {}, stageKey, stageData);
+      if (venue.configured && rawLake.lakeId && rawLake.lakeId !== venue.configured) {
+        throw new Error("Водойму етапу змінено. Онови таблицю перед зважуванням.");
+      }
+      const lake = { ...rawLake, lakeId: venue.configured || rawLake.lakeId || venue.fallback };
 
       const oldTeam =
         canonicalSnap.exists
@@ -2396,6 +2455,7 @@
         {
           compId,
           stageId: stageKey,
+          ...(lake.lakeId ? { lakeId: lake.lakeId } : {}),
 
           competitionType:
             currentCompetitionKind,
@@ -2422,7 +2482,7 @@
 
     return {
       ...stats,
-      lakeSectorNumber: lake.lakeSectorNumber
+      lakeSectorNumber: rawLake.lakeSectorNumber
     };
   }
 
@@ -2514,6 +2574,11 @@
         }
       });
 
+      const prefetched = await prefetchWeighingRows(
+        compId, stageKey, Number(wKey.replace("W", "")), teams
+      );
+      if (requestId !== tableLoadId) return;
+
       const html = await Promise.all(
         ["A", "B", "C"].map(zone =>
           buildTable(
@@ -2521,7 +2586,8 @@
             zones[zone],
             wKey,
             compId,
-            stageKey
+            stageKey,
+            prefetched
           )
         )
       );
@@ -2997,18 +3063,18 @@
         amurWeight: 0
       };
 
-      const stats = fishStats(
-        w.weights ||
-        w.fish ||
-        w.weightsKg ||
-        []
-      );
+      const rawFish = w.weights || w.fish || w.weightsKg || [];
+      const stats = fishStats(rawFish);
+      if (rawFish.some(item => !recordedSpecies(item))) old.speciesSourceIncomplete = true;
 
       old[`w${weighNo}`] = {
         c: stats.count,
         w: stats.total,
         bigCarp: stats.bigCarp,
-        bigAmur: stats.bigAmur
+        bigAmur: stats.bigAmur,
+        fish: rawFish.map(item => typeof item === "object" && item ? {
+          kg: fishKg(item), fishType: recordedSpecies(item)
+        } : fishKg(item))
       };
 
       old.totalWeight += stats.total;
@@ -3045,9 +3111,18 @@
     rows,
     compId,
     stageKey,
-    seasonYear
+    seasonYear,
+    competition,
+    venue
   ) {
-    const info = await getCompetitionInfo(compId);
+
+    // Canonical physical-sector data are already stamped at weighing time.
+    // A second mapping/registration round trip is needed only for legacy rows.
+    if (venue.configured && rows.every(row =>
+      recordedLake(row) === venue.configured &&
+      validLakeSectorNumber(row?.lakeSectorNumber) !== null)) {
+      return rows;
+    }
 
     const stageDocId = stageResultsId(
       compId,
@@ -3059,6 +3134,8 @@
       stageDocId,
       true
     );
+
+    checkMapVenue(map, venue);
 
     const registrationRows =
       currentTeams.length
@@ -3093,12 +3170,14 @@
         byDrawKey.get(drawKey) ||
         null;
 
+      const source = validLakeSectorNumber(row.lakeSectorNumber) !== null ? row : (registration || row);
       const lake = resolveLakeSector(
-        registration || row,
-        info.data,
+        source,
+        competition,
         map,
         row.zone,
-        row.sector
+        row.sector,
+        venue
       );
 
       return {
@@ -3213,15 +3292,26 @@
   // SEASON RATING
   // =====================================================
 
-  async function rebuildSeasonRatingFromArchive(
-    seasonYear
-  ) {
-    const snap = await db
-      .collection("seasonResults")
-      .doc(seasonYear)
-      .collection("stages")
-      .get();
+  function archiveRevision(data) {
+    const stamp = data?.updatedAt;
+    return stamp && Number.isInteger(stamp.seconds)
+      ? `${stamp.seconds}:${stamp.nanoseconds ?? 0}`
+      : String(stamp ?? "");
+  }
 
+  async function rebuildSeasonRatingFromArchive(seasonYear) {
+    const yearRef = db.collection("seasonResults").doc(seasonYear);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const marker = await yearRef.get({ source: "server" });
+      const generation = marker.data()?.archiveGeneration ?? 0;
+      const snap = await yearRef.collection("stages").get({ source: "server" });
+      const rating = await calculateAndPublishSeasonRating(seasonYear, yearRef, generation, snap, marker.data()?.seasonRankingScope);
+      if (rating) return rating;
+    }
+    throw new Error("Архів змінюється в іншому вікні. Повтори публікацію рейтингу.");
+  }
+
+  async function calculateAndPublishSeasonRating(seasonYear, yearRef, generation, snap, scope) {
     const byTeam = new Map();
     const archivedStages = [];
 
@@ -3229,6 +3319,7 @@
       const stage = stageDoc.data() || {};
 
       const compId = norm(stage.compId);
+      if (scope?.compId && compId !== scope.compId) continue;
 
       let kind = detectCompetitionKind(
         compId,
@@ -3283,6 +3374,7 @@
 
         old.stages[stageDocId] = {
           stageDocId,
+          isFinal: stage.isFinal === true,
 
           compId,
           stageId: stage.stageId || "",
@@ -3308,6 +3400,7 @@
 
           points: num(
             firstDefined(
+              scope?.config && stage.isFinal === true ? row.zonePlace : row.points,
               row.points,
               row.place
             )
@@ -3331,18 +3424,17 @@
           team.stages
         );
 
-        const sortedPoints = stages
-          .map(s => num(s.points))
-          .sort((a, b) => a - b);
-
-        const bestTwo = sortedPoints.slice(0, 2);
-
-        const ratingPoints =
-          bestTwo.reduce(
-            (sum, value) => sum + value,
-            0
-          ) +
-          (bestTwo.length === 1 ? 8 : 0);
+        const qualifyingStages = scope?.config ? stages.filter(s => !s.isFinal) : stages;
+        const sortedPoints = qualifyingStages.map(s => num(s.points));
+        const bestCount = scope?.config?.qualifyingBestCount ?? 2;
+        if (scope?.config) {
+          const regularCount = archivedStages.filter(s => !s.isFinal).length;
+          while (sortedPoints.length < regularCount) sortedPoints.push(8);
+        }
+        sortedPoints.sort((a, b) => a - b);
+        const best = sortedPoints.slice(0, bestCount);
+        const ratingPoints = best.reduce((sum, value) => sum + value, 0) +
+          (!scope?.config && best.length === 1 ? 8 : 0);
 
         return {
           ...team,
@@ -3395,22 +3487,28 @@
         seasonPlace: index + 1
       }));
 
-    await db
-      .collection("seasonRating")
-      .doc(seasonYear)
-      .set(
-        {
-          seasonYear,
-
-          source: "seasonResults",
-
-          archivedStages,
-          teams,
-
-          updatedAt: timestamp()
-        },
-        { merge: true }
-      );
+    const ratingRef = db.collection("seasonRating").doc(seasonYear);
+    const published = await db.runTransaction(async tx => {
+      const [marker, current] = await Promise.all([tx.get(yearRef), tx.get(ratingRef)]);
+      if (current.data()?.archived === true) {
+        throw new Error("Рейтинг цього сезону вже закрито. Архівний рейтинг не перезаписано.");
+      }
+      if ((marker.data()?.archiveGeneration ?? 0) !== generation) return false;
+      tx.set(ratingRef, {
+        seasonYear,
+        source: "seasonResults",
+        sourceArchiveGeneration: generation,
+        ...(scope?.config ? {
+          seasonRankingConfig: scope.config,
+          competitionId: scope.compId
+        } : {}),
+        archivedStages,
+        teams,
+        updatedAt: timestamp()
+      }, { merge: true });
+      return true;
+    });
+    if (!published) return null;
 
     return {
       teamsCount: teams.length,
@@ -3464,6 +3562,13 @@
       return;
     }
 
+    const competitionYear = norm(info.data.year || info.data.seasonYear);
+    if (!/^(19|20)\d{2}$/.test(seasonYear) ||
+        (competitionYear && competitionYear !== seasonYear)) {
+      setArchiveMsg("Рік архіву має збігатися з роком змагання.", false);
+      return;
+    }
+
     const stageDocId = stageResultsId(
       compId,
       stageKey
@@ -3487,15 +3592,16 @@
         "STEP 1 — Читаю LIVE…"
       );
 
-      const stageSnap = await stageRef.get();
+      const stageSnap = await stageRef.get({ source: "server" });
 
       const stageData = stageSnap.exists
         ? stageSnap.data() || {}
         : {};
 
+      const venue = stageVenue(info.data, stageKey, stageData);
       const teamsSnap = await stageRef
         .collection("teams")
-        .get();
+        .get({ source: "server" });
 
       let teamsData = [];
 
@@ -3538,8 +3644,11 @@
           teamsData,
           compId,
           stageKey,
-          seasonYear
+          seasonYear,
+          info.data,
+          venue
         );
+      const lakeId = archiveVenue(teamsData, venue);
 
       const mapped = teamsData.filter(
         row => row.lakeSectorNumber !== null
@@ -3558,8 +3667,15 @@
         stageKey
       );
 
-      // Фінал отримує бали за загальне місце.
-      if (finalStage) {
+      const rawConfig = info.data.seasonRankingConfig;
+      const config = rawConfig &&
+        Number.isInteger(rawConfig.qualifyingBestCount) && rawConfig.qualifyingBestCount > 0 &&
+        Number.isInteger(rawConfig.finalistCount) && rawConfig.finalistCount > 0
+        ? { qualifyingBestCount: rawConfig.qualifyingBestCount, finalistCount: rawConfig.finalistCount }
+        : null;
+      // Old archived standings keep their existing convention. Configured
+      // tournaments use zone points; overallPlace remains informational.
+      if (finalStage && !config) {
         standings.forEach(row => {
           row.points = row.overallPlace;
         });
@@ -3616,7 +3732,36 @@
         "STEP 4 — Записую архів…"
       );
 
-      await archiveRef.set(
+      const yearRef = db.collection("seasonResults").doc(seasonYear);
+      const writeId = yearRef.collection("stages").doc().id;
+      await db.runTransaction(async tx => {
+        const [latest, settings, marker, competition, previousArchive] = await Promise.all([
+          tx.get(stageRef), tx.get(db.collection("settings").doc("app")), tx.get(yearRef),
+          tx.get(db.collection("competitions").doc(compId)), tx.get(archiveRef)
+        ]);
+        if (!competition.exists) throw new Error("Змагання більше не існує. Архів не змінено.");
+        const currentVenue = stageVenue(competition.data() || {}, stageKey, latest.data() || {});
+        if (currentVenue.configured !== venue.configured ||
+            (!venue.configured && currentVenue.fallback !== venue.fallback)) {
+          throw new Error("Водойму етапу змінено. Онови дані перед архівуванням.");
+        }
+        if (previousArchive.exists && (!stageData.archivePending || !stageData.archiveWriteId ||
+            stageData.archiveWriteId !== previousArchive.data()?.archiveWriteId)) {
+          throw new Error("Етап уже є в архіві. Збережений архів не змінено.");
+        }
+        const boundId = marker.data()?.seasonRankingScope?.compId;
+        if (boundId && boundId !== compId) {
+          throw new Error("Цей рік уже прив’язаний до іншого турніру. Результати не змішано.");
+        }
+        const app = settings.data() || {};
+        if (norm(app.activeCompetitionId) !== compId || norm(app.activeStageId) !== stageKey ||
+            app.liveClosed === true) throw new Error("Цей етап уже не активний.");
+        if (latest.exists !== stageSnap.exists ||
+            archiveRevision(latest.data()) !== archiveRevision(stageData) ||
+            latest.data()?.archiveWriteId !== stageData.archiveWriteId) {
+          throw new Error("Результати етапу змінилися. Онови їх перед архівуванням.");
+        }
+        tx.set(archiveRef,
         {
           seasonYear,
           compId,
@@ -3632,10 +3777,9 @@
 
           isFinal: finalStage,
 
-          lakeId: norm(
-            info.data.lakeId ||
-            info.data.waterbodyId
-          ),
+          lakeId,
+          lakeName: norm(findCompetitionEvent(info.data, stageKey)?.lake?.name ||
+            (lakeId === venue.fallback ? info.data.lake?.name || info.data.lakeName : "")),
 
           standings,
           summary,
@@ -3644,18 +3788,16 @@
           archivedBy: currentUid(),
 
           isArchived: true,
-          isActive: false
-        },
-        { merge: true }
-      );
-
-      const verify = await archiveRef.get();
-
-      if (!verify.exists) {
-        throw new Error(
-          "Не вдалося підтвердити запис архіву."
-        );
-      }
+          isActive: false,
+          cleanupReady: false,
+          archiveWriteId: writeId
+        }, { merge: true });
+        tx.set(yearRef, {
+          archiveGeneration: fb.firestore.FieldValue.increment(1),
+          ...(config ? { seasonRankingScope: { compId, config } } : {})
+        }, { merge: true });
+        tx.set(stageRef, { compId, stageId: stageKey, archivePending: true, archiveWriteId: writeId }, { merge: true });
+      });
 
       setArchiveMsg(
         "STEP 5 — Перераховую рейтинг…"
@@ -3670,22 +3812,22 @@
         "STEP 6 — Закриваю архівований LIVE…"
       );
 
-      await stageRef.set(
-        {
+      await db.runTransaction(async tx => {
+        const [archived, latest] = await Promise.all([tx.get(archiveRef), tx.get(stageRef)]);
+        if (archived.data()?.archiveWriteId !== writeId || latest.data()?.archiveWriteId !== writeId) {
+          throw new Error("Інший адміністратор оновив архів цього етапу.");
+        }
+        tx.set(archiveRef, { cleanupReady: true }, { merge: true });
+        tx.set(stageRef, {
           competitionType: "season",
-
+          archivePending: false,
           archived: true,
           isLive: false,
           isActive: false,
-
           archivedAt: timestamp(),
-
-          archivedTo:
-            `seasonResults/${seasonYear}/` +
-            `stages/${stageDocId}`
-        },
-        { merge: true }
-      );
+          archivedTo: `seasonResults/${seasonYear}/stages/${stageDocId}`
+        }, { merge: true });
+      });
 
       setArchiveMsg(
         `✅ Архів готовий. ` +
@@ -3721,198 +3863,162 @@
   // DELETE
   // =====================================================
 
-  async function deleteDocsInBatches(
-    docs,
-    label
-  ) {
-    let deleted = 0;
-
-    for (let i = 0; i < docs.length; i += 400) {
-      const batch = db.batch();
-
-      const chunk = docs.slice(i, i + 400);
-
-      chunk.forEach(doc => {
-        batch.delete(doc.ref);
-      });
-
-      await batch.commit();
-
-      deleted += chunk.length;
-
-      setArchiveMsg(
-        `🧹 ${label}: ${deleted}/${docs.length}`
-      );
-    }
-
-    return deleted;
+  function recordedSpecies(item) {
+    if (!item || typeof item !== "object") return "";
+    const type = normLower(item.fishType || item.type || (item.isAmur === true ? "amur" : ""));
+    return /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,47}$/u.test(type) ? type : "";
   }
 
-  // =====================================================
-  // ACTIVATE NEXT
-  // =====================================================
-
-  async function activateNextStage(
-    compId,
-    currentStageKey,
-    currentStageDocId
-  ) {
-    const next = await getNextStageInfo(
-      compId,
-      currentStageKey
-    );
-
-    const appRef = db
-      .collection("settings")
-      .doc("app");
-
-    if (!next) {
-      await appRef.set(
-        {
-          activeCompetitionId: "",
-          activeStageId: "",
-          activeKey: "",
-          activeStageResultsId: "",
-          activeStageTitle: "",
-
-          liveClosed: true,
-          liveClosedAt: timestamp(),
-          liveClosedFrom: currentStageDocId,
-
-          previousCompetitionId: compId,
-          previousStageId: currentStageKey,
-          previousStageResultsId:
-            currentStageDocId,
-
-          updatedAt: timestamp()
-        },
-        { merge: true }
-      );
-
-      return null;
+  function precomputeSectorSpecies(stage, weighings) {
+    const teams = Array.isArray(stage.teams) ? stage.teams : [];
+    const group = new Map();
+    for (const doc of weighings) {
+      const weighing = doc.data();
+      if (weighing.status && weighing.status !== "submitted") continue;
+      const entity = norm(weighing.entityId || (normLower(weighing.entryType) === "solo"
+        ? weighing.uid : weighing.teamId) || weighing.uid);
+      const slot = Number(weighing.weighNo);
+      if (!entity || !Number.isInteger(slot) || slot < 1 || slot > 6) continue;
+      if (!group.has(entity)) group.set(entity, new Map());
+      const bySlot = group.get(entity);
+      bySlot.set(slot, bySlot.has(slot) ? null : weighing);
     }
 
-    const nextStageDocId = stageResultsId(
-      compId,
-      next.key
-    );
-
-    await db
-      .collection("stageResults")
-      .doc(nextStageDocId)
-      .set(
-        {
-          compId,
-          stageId: next.key,
-
-          competitionType: "season",
-
-          stageName:
-            next.title || nextStageDocId,
-
-          teams: [],
-
-          zones: {
-            A: [],
-            B: [],
-            C: []
-          },
-
-          archived: false,
-          isLive: true,
-          isActive: true,
-
-          preparedAt: timestamp()
-        },
-        { merge: true }
-      );
-
-    await appRef.set(
-      {
-        activeCompetitionId: compId,
-        activeStageId: next.key,
-
-        activeKey: nextStageDocId,
-        activeStageResultsId: nextStageDocId,
-
-        activeStageTitle:
-          next.title || next.key,
-
-        liveClosed: false,
-        liveClosedAt: null,
-
-        liveClosedFrom: currentStageDocId,
-
-        previousCompetitionId: compId,
-        previousStageId: currentStageKey,
-        previousStageResultsId:
-          currentStageDocId,
-
-        updatedAt: timestamp()
-      },
-      { merge: true }
-    );
-
-    return {
-      stageKey: next.key,
-      stageDocId: nextStageDocId,
-      title: next.title || next.key
-    };
+    return teams.map(row => {
+      const identity = norm(row.entityId || (normLower(row.entryType) === "solo" ? row.uid : row.teamId));
+      const slots = group.get(identity);
+      if (!slots?.size) return null;
+      const counts = new Map();
+      let typed = 0;
+      let complete = true;
+      for (const w of slots.values()) {
+        if (!w) { complete = false; continue; }
+        const fish = [w.weights, w.fish, w.weightsKg].find(items => Array.isArray(items) && items.length) || [];
+        if (num(w.fishCount) !== fish.length && w.fishCount != null) complete = false;
+        for (const item of fish) {
+          const type = recordedSpecies(item);
+          const kg = fishKg(item);
+          if (!type || kg <= 0) { complete = false; continue; }
+          const old = counts.get(type) || { count: 0, weight: 0 };
+          old.count++;
+          old.weight += kg;
+          counts.set(type, old);
+          typed++;
+        }
+      }
+      const total = row.totalCount ?? row.fishCount ?? null;
+      return {
+        complete: complete && Number.isInteger(total) && total === typed &&
+          !(total === 0 && num(row.totalWeight ?? row.totalWeightKg) > 0),
+        counts: Object.fromEntries(counts)
+      };
+    });
   }
 
-  // =====================================================
-  // CLOSE ONEOFF
-  // =====================================================
+  function archiveReady(archive, stage, archivePath) {
+    if (normLower(archive.competitionType) !== "season" || stage.archivePending === true) return false;
+    const closed = stage.archived === true && stage.isLive === false && stage.isActive === false;
+    return closed && (archive.cleanupReady === true ||
+      (archive.cleanupReady == null && stage.archivedTo === archivePath));
+  }
 
-  async function closeOneoffLive(
-    compId,
-    stageKey,
-    stageDocId
-  ) {
-    const appRef = db
-      .collection("settings")
-      .doc("app");
+  async function closeAndAdvanceStage({ compId, stageKey, stageDocId, seasonYear, isSeason }) {
+    const appRef = db.collection("settings").doc("app");
+    const compRef = db.collection("competitions").doc(compId);
+    const results = db.collection("stageResults");
+    const stageRef = results.doc(stageDocId);
+    const archiveRef = isSeason ? db.collection("seasonResults").doc(seasonYear)
+      .collection("stages").doc(stageDocId) : null;
 
-    const snap = await appRef.get();
-
-    const app = snap.exists
-      ? snap.data() || {}
-      : {};
-
-    const patch = {
-      liveClosed: true,
-      liveClosedAt: timestamp(),
-      liveClosedFrom: stageDocId,
-
-      previousCompetitionId: compId,
-      previousStageId: stageKey,
-      previousStageResultsId: stageDocId,
-
-      updatedAt: timestamp()
-    };
-
-    if (
-      norm(app.activeCompetitionId) === compId &&
-      norm(app.activeStageId) === stageKey
-    ) {
-      Object.assign(patch, {
-        activeCompetitionId: "",
-        activeStageId: "",
-        activeKey: "",
-        activeStageResultsId: "",
-        activeStageTitle: ""
-      });
+    // A one-off can leave LIVE without deleting its only recorded catches.
+    // A seasonal cleanup removes only the temporary projection after archiving.
+    let refs = [];
+    let deletedWeighings = 0;
+    let deletedTeams = 0;
+    let oneoffWeights = [];
+    if (isSeason) {
+      const [weighings, teams] = await Promise.all([
+        db.collection("weighings").where("compId", "==", compId)
+          .where("stageId", "==", stageKey).limit(398).get({ source: "server" }),
+        stageRef.collection("teams").limit(398).get({ source: "server" })
+      ]);
+      deletedWeighings = weighings.size;
+      deletedTeams = teams.size;
+      refs = [...weighings.docs, ...teams.docs].map(doc => doc.ref);
+      if (refs.length > 397) {
+        throw new Error("Забагато записів для однієї безпечної транзакції. LIVE не змінено.");
+      }
+    } else {
+      // Only ONCE at finish; viewer refreshes use the saved compact summary.
+      const snap = await db.collection("weighings").where("compId", "==", compId)
+        .where("stageId", "==", stageKey).limit(500).get({ source: "server" });
+      if (snap.size < 500) oneoffWeights = snap.docs;
     }
 
-    await appRef.set(
-      patch,
-      { merge: true }
-    );
-  }
+    const activated = await db.runTransaction(async tx => {
+      const [settings, competition, stage, archive] = await Promise.all([
+        tx.get(appRef), tx.get(compRef), tx.get(stageRef),
+        archiveRef ? tx.get(archiveRef) : Promise.resolve(null)
+      ]);
+      const app = settings.data() || {};
+      const stageData = stage.data() || {};
+      if (!competition.exists || !stage.exists ||
+          norm(app.activeCompetitionId) !== compId || norm(app.activeStageId) !== stageKey ||
+          app.liveClosed === true) {
+        throw new Error("Активний етап уже змінився. LIVE не змінено.");
+      }
+      if (isSeason && !archiveReady(archive.data() || {}, stageData, archiveRef.path)) {
+        throw new Error("Архів і рейтинг не підтверджені. LIVE не змінено.");
+      }
 
-  // =====================================================
-  // CLEAR LIVE
-  // =====================================================
+      const next = isSeason ? nextStageInfo(competition.data() || {}, stageKey) : null;
+      const nextId = next ? stageResultsId(compId, next.key) : "";
+      const nextRef = next ? results.doc(nextId) : null;
+      const nextSnap = nextRef ? await tx.get(nextRef) : null;
+      if (nextSnap?.data()?.archived === true) {
+        throw new Error("Наступний етап уже в архіві. LIVE не змінено.");
+      }
+
+      if (isSeason) {
+        for (const ref of refs) tx.delete(ref);
+        tx.delete(stageRef);
+      } else {
+        const data = competition.data() || {};
+        const startAt = data.startAt || data.schedule?.startAt || stageData.startAt || null;
+        const year = norm(data.year || data.seasonYear);
+        const lakeId = norm(data.lakeId || data.lake?.id || stageData.lakeId);
+        tx.set(stageRef, {
+          compId, stageId: stageKey, lakeId, seasonYear: year, competitionType: "oneoff",
+          stageName: stageData.stageName || data.name || data.title || stageDocId,
+          startAt, archived: true, isLive: false, isActive: false, archivedAt: timestamp(),
+          sectorSpecies: precomputeSectorSpecies(stageData, oneoffWeights),
+          retainedForSectorHistory: /^(19|20)\d{2}$/.test(year) && Boolean(lakeId)
+        }, { merge: true });
+      }
+      if (nextRef) {
+        tx.set(nextRef, {
+          compId, stageId: next.key, stageName: next.title || next.key,
+          competitionType: "season", archived: false, isLive: true, isActive: true,
+          preparedAt: timestamp(),
+          ...(nextSnap.exists ? {} : { teams: [], zones: { A: [], B: [], C: [] } })
+        }, { merge: true });
+      }
+
+      tx.set(appRef, {
+        activeCompetitionId: next ? compId : "",
+        activeCompetition: "", competitionId: "", stageId: "",
+        activeStageId: next?.key || "", activeKey: nextId, activeStageResultsId: nextId,
+        activeStageTitle: next?.title || next?.key || "",
+        liveClosed: !next, liveClosedAt: next ? null : timestamp(),
+        liveClosedFrom: stageDocId,
+        previousCompetitionId: compId, previousStageId: stageKey,
+        previousStageResultsId: stageDocId, updatedAt: timestamp()
+      }, { merge: true });
+      return next ? { title: next.title || next.key, stageDocId: nextId } : null;
+    });
+
+    return { activated, deletedWeighings, deletedTeams };
+  }
 
   async function clearLiveStage() {
     if (operationBusy) return;
@@ -3956,65 +4062,8 @@
       stageKey
     );
 
-    if (isSeason) {
-      if (!seasonYear) {
-        setArchiveMsg(
-          "Укажи рік сезону.",
-          false
-        );
-        return;
-      }
-
-      const archiveSnap = await db
-        .collection("seasonResults")
-        .doc(seasonYear)
-        .collection("stages")
-        .doc(stageDocId)
-        .get();
-
-      if (!archiveSnap.exists) {
-        setArchiveMsg(
-          "❌ Спочатку архівуй сезонний етап.",
-          false
-        );
-        return;
-      }
-
-      const archiveData = archiveSnap.data() || {};
-
-      if (
-        normLower(
-          archiveData.competitionType
-        ) !== "season"
-      ) {
-        setArchiveMsg(
-          "❌ Архів не позначений як season.",
-          false
-        );
-        return;
-      }
-    }
-
-    // Перевіряємо, що адміністратор не
-    // намагається очистити вже неактивний етап.
-    const appSnap = await db
-      .collection("settings")
-      .doc("app")
-      .get();
-
-    const app = appSnap.exists
-      ? appSnap.data() || {}
-      : {};
-
-    if (
-      norm(app.activeCompetitionId) !== compId ||
-      norm(app.activeStageId) !== stageKey
-    ) {
-      setArchiveMsg(
-        "❌ Цей етап уже не є активним. " +
-        "Очищення заблоковано.",
-        false
-      );
+    if (isSeason && !seasonYear) {
+      setArchiveMsg("Укажи рік сезону.", false);
       return;
     }
 
@@ -4027,7 +4076,7 @@
         )
       : (
           `Завершити одиночне змагання ${stageDocId}?\n\n` +
-          `LIVE та зважування буде видалено.\n` +
+          `Публічний LIVE буде закрито, зважування та результати залишаться.\n` +
           `Сезонний рейтинг не зміниться.`
         );
 
@@ -4037,68 +4086,8 @@
     configureCompetitionModeUI(info.kind);
 
     try {
-      // Визначаємо наступний етап до видалення,
-      // щоб помилка конфігурації не виникла
-      // після очищення даних.
-      let next = null;
-
-      if (isSeason) {
-        next = await getNextStageInfo(
-          compId,
-          stageKey
-        );
-      }
-
-      setArchiveMsg(
-        "🧹 Видаляю weighings…"
-      );
-
-      const weighingsSnap = await db
-        .collection("weighings")
-        .where("compId", "==", compId)
-        .where("stageId", "==", stageKey)
-        .get();
-
-      const deletedWeighings =
-        await deleteDocsInBatches(
-          weighingsSnap.docs,
-          "weighings"
-        );
-
-      const stageRef = db
-        .collection("stageResults")
-        .doc(stageDocId);
-
-      const teamsSnap = await stageRef
-        .collection("teams")
-        .get();
-
-      const deletedTeams =
-        await deleteDocsInBatches(
-          teamsSnap.docs,
-          "stageResults/teams"
-        );
-
-      await stageRef.delete();
-
-      let activated = null;
-
-      if (isSeason) {
-        // next уже перевірений вище.
-        activated = await activateNextStage(
-          compId,
-          stageKey,
-          stageDocId
-        );
-      }
-
-      if (isOneoff) {
-        await closeOneoffLive(
-          compId,
-          stageKey,
-          stageDocId
-        );
-      }
+      const { activated, deletedWeighings, deletedTeams } =
+        await closeAndAdvanceStage({ compId, stageKey, stageDocId, seasonYear, isSeason });
 
       ++tableLoadId;
 
@@ -4120,7 +4109,7 @@
         `Записів команд: ${deletedTeams}. ` +
         (
           isOneoff
-            ? "Одиночне змагання закрито."
+            ? "Одиночне змагання закрито. Результати збережено."
             : activated
               ? `Активовано: ${activated.title}.`
               : "Наступного етапу немає."

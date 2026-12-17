@@ -1420,6 +1420,25 @@
             )
         : [];
 
+    if (Array.isArray(archiveDocument?.outsideFinal)) {
+      const stages = (archiveDocument.stages || []).filter(stage => !stage.isFinal && clean(stage.type) !== "final");
+      return [
+        ...archivedRanking.map(row => ({ ...row, rankingType: "finalist" })),
+        ...archiveDocument.outsideFinal.map(row => ({
+          ...row,
+          rankingType: "contender",
+          place: "—",
+          finalPlace: "—",
+          final: { place: "—", points: null, absent: true },
+          stages: (row.regularCells || []).map((cell, index) => ({
+            ...cell,
+            stageDocId: stages[index]?.stageDocId,
+            stageId: stages[index]?.stageId
+          }))
+        }))
+      ];
+    }
+
     const qualification =
       buildQualificationRanking();
 
@@ -2328,7 +2347,7 @@
             ) +
             3
           }">
-            ПРЕТЕНДЕНТИ НА ФІНАЛ
+            ${Array.isArray(archiveDocument?.outsideFinal) ? "ПОЗА ФІНАЛОМ" : "ПРЕТЕНДЕНТИ НА ФІНАЛ"}
           </td>
         </tr>
       `;

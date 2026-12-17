@@ -2,13 +2,19 @@
   "use strict";
 
   let ready;
-  window.scPublicArchive = () => {
-    if (!ready) ready = fetch("/.netlify/functions/public-archive")
+  let lastPayload;
+  let lastAdapter;
+  const load = () => fetch("/.netlify/functions/public-archive")
       .then(response => {
         if (!response.ok) throw new Error("Публічний архів тимчасово недоступний.");
         return response.json();
-      })
-      .then(({ documents, limited }) => {
+      });
+  const toAdapter = payload => {
+        if (lastPayload === payload && lastAdapter) return lastAdapter;
+        const { documents, limited } = payload;
+        if (!documents || typeof documents !== "object" || Array.isArray(documents)) {
+          throw new Error("Некоректний формат публічного архіву.");
+        }
         const entries = Object.entries(documents);
         function snapshot(path) {
           const id = path.split("/").at(-1);
@@ -38,12 +44,24 @@
             return { docs, size: docs.length, empty: !docs.length, forEach: callback => docs.forEach(callback) };
           }
         });
-        return { doc: document, collection, limited };
-      })
-      .catch(error => {
-        ready = null;
-        throw error;
-      });
+        lastPayload = payload;
+        lastAdapter = { doc: document, collection, limited };
+        return lastAdapter;
+  };
+
+  window.scPublicArchive = () => {
+    if (window.scPublicRead) {
+      return window.scPublicRead("archive-bundle-v1", load, {
+        ttlMs: data => data?.limited ? 60000 : 15 * 60000,
+        persist: true,
+        maxStaleMs: 24 * 3600000,
+        onStale: data => ({ ...data, limited: true })
+      }).then(toAdapter);
+    }
+    if (!ready) ready = load().then(toAdapter).catch(error => {
+      ready = null;
+      throw error;
+    });
     return ready;
   };
 })();

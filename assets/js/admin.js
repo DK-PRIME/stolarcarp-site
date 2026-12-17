@@ -52,6 +52,10 @@
     }
   }
 
+  function rememberHomeAppearance(enabled) {
+    try { localStorage.setItem("sc.homeAppearance.fast.v1", JSON.stringify({enabled, at: Date.now()})); } catch (_) {}
+  }
+
   // Settings are separate from settings/app (active competition, stage and LIVE).
   function setupHolidaySwitch() {
     const toggle = $("holidayModeToggle");
@@ -81,6 +85,7 @@
         const snap = await ref.get({source: "server"});
         if (!isCurrent(task)) return;
         enabled = snap.data()?.holidayMode === true;
+        rememberHomeAppearance(enabled);
         ready();
       } catch (_) {
         if (!isCurrent(task)) return;
@@ -100,6 +105,7 @@
         await ref.set({holidayMode: next}, {merge: true});
         if (!isCurrent(task)) return;
         enabled = next;
+        rememberHomeAppearance(enabled);
         ready(next ? "Святковий режим увімкнено." : "Святковий режим вимкнено.");
       } catch (_) {
         if (!isCurrent(task)) return;

@@ -2003,6 +2003,89 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   }
 }
   </style>
+<style>
+.sc-holiday-pending #scHomeHero { visibility: hidden; }
+/* Reserve the same title area even before the festive artwork is decoded. */
+.sc-holiday .winter-hero .hero-title { aspect-ratio: 5 / 1; }
+.sc-holiday .winter-hero:not(.winter-art-ready) .hero-title .sc-home-title-text {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+  clip-path: none;
+  color: #ffda8b;
+  -webkit-text-fill-color: #ffda8b;
+  font-size: .82em;
+  line-height: 1.45;
+}
+</style>
+<script>
+(function () {
+  "use strict";
+  const root = document.documentElement;
+  const key = "sc.homeAppearance.fast.v1";
+  let view = null;
+  let timer;
+  let image;
+  let mounted = false;
+  const started = Date.now();
+  function read() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key));
+      if (typeof saved?.enabled === "boolean" && Number.isSafeInteger(saved.at)) return saved;
+    } catch (_) {}
+    return null;
+  }
+  function mount() {
+    if (view !== true || mounted) return;
+    const hero = document.getElementById("scHomeHero");
+    const title = hero?.querySelector(".hero-title");
+    const snow = document.getElementById("scHomeSnow");
+    if (!title || !snow) return;
+    mounted = true;
+    hero.classList.add("winter-hero");
+    hero.prepend(snow.content.cloneNode(true));
+    image.decode().then(() => {
+      title.append(image);
+      hero.classList.add("winter-art-ready");
+    }).catch(() => {});
+  }
+  function present(enabled) {
+    if (view !== null) return;
+    view = enabled;
+    clearTimeout(timer);
+    if (enabled) {
+      root.classList.add("sc-holiday");
+      image = new Image();
+      image.alt = "";
+      image.className = "winter-logo-art";
+      image.decoding = "async";
+      image.src = "/assets/winter/home-title.svg";
+      mount();
+    }
+    root.classList.remove("sc-holiday-pending");
+  }
+  const cached = read();
+  if (cached && cached.at <= started && started - cached.at < 20000) {
+    present(cached.enabled);
+  } else {
+    root.classList.add("sc-holiday-pending");
+    timer = setTimeout(() => present(false), 1100);
+  }
+  window.scHomeAppearanceBoot = {
+    mount,
+    server(enabled) {
+      // Do not overwrite a newer mode confirmed by the admin in another tab.
+      const existing = read();
+      if (!existing || existing.at <= started) {
+        try { localStorage.setItem(key, JSON.stringify({enabled, at: Date.now()})); } catch (_) {}
+      }
+      present(existing?.at > started ? existing.enabled : enabled);
+    },
+    unavailable() { present(false); }
+  };
+})();
+</script>
 </head>
 
 <body class="home-page">
@@ -2107,6 +2190,7 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
        ======================================================= -->
 
   <div id="scHomeHero">
+    <script>if(document.documentElement.classList.contains("sc-holiday")) document.getElementById("scHomeHero").classList.add("winter-hero");</script>
   <section class="section container hero-main">
 
     <div class="hero-kicker-wrap">
@@ -2300,6 +2384,7 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   </section>
   </div>
   <template id="scHomeSnow"><span class="winter-snow" aria-hidden="true"><i style="--left:4.7%;--top:49.2%;--size:1.8px;--alpha:0.57;--time:8.7s;--delay:-1.8s"></i><i style="--left:88.8%;--top:54.1%;--size:2.3px;--alpha:0.45;--time:13.1s;--delay:-6.1s"></i><i style="--left:19.3%;--top:56.8%;--size:1.4px;--alpha:0.47;--time:8.8s;--delay:-6.5s"></i><i style="--left:85.3%;--top:77.3%;--size:2.1px;--alpha:0.50;--time:9.5s;--delay:-2.0s"></i><i style="--left:24.5%;--top:87.6%;--size:2.3px;--alpha:0.62;--time:11.6s;--delay:-0.6s"></i><i style="--left:82.8%;--top:54.2%;--size:1.5px;--alpha:0.41;--time:14.1s;--delay:-5.6s"></i><i style="--left:15.3%;--top:6.2%;--size:2.1px;--alpha:0.38;--time:11.0s;--delay:-3.2s"></i><i style="--left:88.5%;--top:48.9%;--size:1.2px;--alpha:0.43;--time:13.3s;--delay:-4.8s"></i><i style="--left:13.3%;--top:86.5%;--size:1.4px;--alpha:0.40;--time:14.5s;--delay:-3.8s"></i><i style="--left:86.9%;--top:6.3%;--size:1.4px;--alpha:0.29;--time:8.3s;--delay:-5.6s"></i><i style="--left:22.4%;--top:13.2%;--size:2.0px;--alpha:0.42;--time:11.4s;--delay:-1.8s"></i><i style="--left:95.4%;--top:60.4%;--size:1.7px;--alpha:0.42;--time:14.5s;--delay:-7.9s"></i><i style="--left:14.5%;--top:54.4%;--size:2.1px;--alpha:0.36;--time:13.6s;--delay:-4.0s"></i><i style="--left:86.0%;--top:83.6%;--size:1.7px;--alpha:0.35;--time:9.9s;--delay:-0.3s"></i><i style="--left:17.1%;--top:57.8%;--size:1.7px;--alpha:0.44;--time:11.4s;--delay:-7.4s"></i><i style="--left:81.0%;--top:47.7%;--size:1.8px;--alpha:0.55;--time:13.7s;--delay:-4.5s"></i><i style="--left:22.9%;--top:78.8%;--size:1.5px;--alpha:0.59;--time:8.7s;--delay:-5.5s"></i><i style="--left:93.1%;--top:50.4%;--size:1.7px;--alpha:0.61;--time:14.8s;--delay:-6.7s"></i><i style="--left:13.0%;--top:9.8%;--size:1.4px;--alpha:0.43;--time:8.7s;--delay:-6.0s"></i><i style="--left:84.5%;--top:44.4%;--size:1.0px;--alpha:0.24;--time:12.1s;--delay:-7.5s"></i><i style="--left:3.9%;--top:75.4%;--size:1.4px;--alpha:0.48;--time:13.3s;--delay:-7.7s"></i><i style="--left:90.4%;--top:61.2%;--size:1.2px;--alpha:0.36;--time:12.1s;--delay:-6.2s"></i><i style="--left:23.8%;--top:48.3%;--size:2.2px;--alpha:0.29;--time:9.6s;--delay:-4.7s"></i><i style="--left:97.0%;--top:82.8%;--size:1.8px;--alpha:0.27;--time:12.7s;--delay:-7.5s"></i><i style="--left:20.0%;--top:86.4%;--size:1.5px;--alpha:0.40;--time:13.7s;--delay:-4.2s"></i><i style="--left:79.5%;--top:5.3%;--size:1.2px;--alpha:0.58;--time:8.4s;--delay:-2.8s"></i><i style="--left:10.1%;--top:73.3%;--size:1.0px;--alpha:0.43;--time:10.3s;--delay:-2.4s"></i><i style="--left:82.5%;--top:14.9%;--size:2.5px;--alpha:0.46;--time:13.6s;--delay:-1.2s"></i><i style="--left:14.0%;--top:43.0%;--size:1.5px;--alpha:0.47;--time:12.7s;--delay:-0.6s"></i><i style="--left:84.2%;--top:21.6%;--size:2.5px;--alpha:0.26;--time:11.8s;--delay:-6.7s"></i></span></template>
+  <script>window.scHomeAppearanceBoot?.mount();</script>
 
   <!-- =======================================================
        ХТО МОЖЕ ВЗЯТИ УЧАСТЬ
@@ -3435,6 +3520,6 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
 </script>
 
   <script defer src="/assets/js/visit-tracker.js"></script>
-<script defer src="/assets/js/home-holiday.js?v=20261217-1"></script>
+<script defer src="/assets/js/home-holiday.js?v=20261217-2"></script>
 </body>
 </html>

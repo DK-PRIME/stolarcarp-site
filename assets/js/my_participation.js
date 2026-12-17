@@ -1700,7 +1700,8 @@
   // =========================================================
 
   function renderItems(
-    items
+    items,
+    loadingMore
   ) {
     if (
       !items ||
@@ -1900,7 +1901,9 @@
     );
 
     box.innerHTML =
-      html;
+      html + (loadingMore
+        ? '<div class="cabinet-small-muted" role="status">Довантажуємо список участі…</div>'
+        : "");
   }
 
   // =========================================================
@@ -1911,27 +1914,25 @@
     const requestId =
       ++renderRequestId;
 
-    if (
-      !teamLoaded ||
-      !soloLoaded
-    ) {
-      showMuted(
-        "Завантаження участі…"
-      );
-
+    // Wait for the signed-in profile so the early view uses the
+    // same names and identity rules as the complete view.
+    if (!currentProfile || (!teamLoaded && !soloLoaded)) {
       return;
     }
 
+    const loadingMore = !teamLoaded || !soloLoaded;
     const combined = [
-      ...teamRows,
-      ...soloRows
+      ...(teamLoaded ? teamRows : []),
+      ...(soloLoaded ? soloRows : [])
     ];
 
     if (
       !combined.length
     ) {
       showMuted(
-        "Ще немає заявок на майбутні змагання"
+        loadingMore
+          ? "Завантаження участі…"
+          : "Ще немає заявок на майбутні змагання"
       );
 
       return;
@@ -2037,6 +2038,11 @@
               compId
             )
           : null;
+
+      // An interim view must not guess whether an old row is SOLO.
+      if (loadingMore && !competition) {
+        continue;
+      }
 
       const meta =
         competitionMetaFromDocument(
@@ -2267,7 +2273,9 @@
       !activeItems.length
     ) {
       showMuted(
-        "Немає майбутніх змагань"
+        loadingMore
+          ? "Завантаження участі…"
+          : "Немає майбутніх змагань"
       );
 
       return;
@@ -2331,7 +2339,8 @@
     }
 
     renderItems(
-      activeItems
+      activeItems,
+      loadingMore
     );
   }
 
@@ -2720,6 +2729,10 @@
       db,
       teamId
     );
+
+    if (teamId && soloLoaded && !teamLoaded) {
+      rebuildParticipation();
+    }
   }
 
   // =========================================================

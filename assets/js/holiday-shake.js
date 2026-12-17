@@ -2,13 +2,11 @@
   "use strict";
   const root = document.documentElement;
   const greeting = document.getElementById("scShakeGreeting");
-  const permissionButton = document.getElementById("scShakePermission");
   const announcer = document.getElementById("scShakeAnnouncement");
   const motion = window.DeviceMotionEvent;
-  if (!greeting || !permissionButton || !announcer || !motion) return;
+  if (!greeting || !announcer || !motion) return;
 
   const touch = matchMedia("(any-pointer: coarse)");
-  const needsPermission = typeof motion.requestPermission === "function";
   const greetingMs = 5000;
   const consecutiveMs = 1000;
   const maxGap = 600;
@@ -16,7 +14,6 @@
   const gravityTimeConstant = 240;
   const mobile = navigator.maxTouchPoints > 0 || navigator.userAgentData?.mobile === true ||
     /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-  let access = needsPermission ? "prompt" : "granted";
   let listening = false;
   let shownUntil = 0;
   let cooldownUntil = 0;
@@ -97,25 +94,15 @@
     }
   }
   function sync() {
-    const eligible = active() && (touch.matches || mobile || needsPermission);
-    permissionButton.hidden = !eligible || access !== "prompt";
-    const next = eligible && access === "granted";
+    const next = active() && (touch.matches || mobile);
     if (listening !== next) {
       reset();
       if (next) window.addEventListener("devicemotion", onMotion, {passive: true});
       else window.removeEventListener("devicemotion", onMotion);
       listening = next;
     }
-    if (!eligible) hide();
+    if (!next) hide();
   }
-  permissionButton.addEventListener("click", async () => {
-    if (access !== "prompt" || !active()) return;
-    permissionButton.disabled = true;
-    try { access = await motion.requestPermission() === "granted" ? "granted" : "denied"; }
-    catch (_) { access = "denied"; }
-    permissionButton.disabled = false;
-    sync();
-  });
   const observer = new MutationObserver(sync);
   observer.observe(root, {attributes: true, attributeFilter: ["class"]});
   document.addEventListener("visibilitychange", sync);

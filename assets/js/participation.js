@@ -2213,6 +2213,32 @@
   // LIVE PUBLIC PARTICIPANTS
   // =========================================================
 
+  function participantsQuery(db, compId, stageParam) {
+    const competitionQuery = db
+      .collection("public_participants")
+      .where("competitionId", "==", compId);
+
+    // In legacy single events a missing stageId means "main".
+    // Firestore filters cannot return documents with a missing field.
+    const wanted = norm(stageParam) || "main";
+    const raw = wanted.replace(/^stage-/, "");
+    if (!raw || raw === "main") return competitionQuery;
+
+    // Keep both stored stage spellings and older numeric stage IDs.
+    // Never filter by entryType; some older SOLO rows don't have it.
+    const numeric = Number(raw);
+    const variants = [...new Set([
+      wanted,
+      raw,
+      `stage-${raw}`,
+      ...(Number.isSafeInteger(numeric) && String(numeric) === raw ? [numeric] : [])
+    ])].filter(value => stageMatches(value, wanted));
+
+    return variants.length === 1
+      ? competitionQuery.where("stageId", "==", variants[0])
+      : competitionQuery.where("stageId", "in", variants);
+  }
+
   function startParticipantsRealtime(
     compId,
     stageParam,
@@ -2231,22 +2257,8 @@
     const db =
       window.scDb;
 
-    /*
-     * entryType спеціально
-     * НЕ ставимо у where,
-     * щоб legacy SOLO
-     * теж потрапив сюди.
-     */
     unsubParticipants =
-      db
-        .collection(
-          "public_participants"
-        )
-        .where(
-          "competitionId",
-          "==",
-          compId
-        )
+      participantsQuery(db, compId, stageParam)
         .onSnapshot(
           async snap => {
             /*

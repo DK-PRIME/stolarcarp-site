@@ -64,3 +64,9 @@
   :is(.sc-holiday,.sc-winter-header) header.header .logo__text { white-space: nowrap; font-size: clamp(.73rem,3.25vw,1rem); }
   .sc-holiday .home-page header.header :is(#headerLogoutBtn,#headerLoginBtn) { margin-right: 0; }
 }
+
+/* Match the orange SC brand badge used on the other pages in both modes. */
+header.header.header--holiday-brand .logo__mark {
+  background: linear-gradient(135deg, var(--accent, #ffb800), var(--accent-2, #e8472c));
+  color: #000;
+}

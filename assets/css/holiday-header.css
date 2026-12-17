@@ -70,3 +70,26 @@ header.header.header--holiday-brand .logo__mark {
   background: linear-gradient(135deg, var(--accent, #ffb800), var(--accent-2, #e8472c));
   color: #000;
 }
+
+/* Keep the STOLAR CARP wordmark consistent regardless of the page's own typography. */
+html body header.header .header__row .logo .logo__text {
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font-size: 1rem;
+  font-weight: 900;
+  font-style: normal;
+  font-stretch: normal;
+  letter-spacing: .5px;
+  line-height: 1.1;
+  text-transform: none;
+  white-space: nowrap;
+}
+
+@media (max-width: 420px) {
+  html body header.header .header__row .logo .logo__text {
+    font-size: .92rem;
+  }
+
+  html:is(.sc-holiday,.sc-winter-header) body header.header .header__row .logo .logo__text {
+    font-size: clamp(.73rem, 3.25vw, 1rem);
+  }
+}

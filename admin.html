@@ -529,6 +529,16 @@
            ГОЛОВНЕ МЕНЮ АДМІНІСТРАТОРА
            ============================================ -->
       <div id="adminApp" class="hidden">
+        <section class="admin-card" id="holidayMode" aria-labelledby="holidayModeTitle">
+          <h2 id="holidayModeTitle">Святковий режим</h2>
+          <p class="muted">Змінює вигляд головної сторінки для всіх відвідувачів.</p>
+          <label for="holidayModeToggle">
+            <input id="holidayModeToggle" type="checkbox" role="switch" disabled>
+            Увімкнути святковий вигляд
+          </label>
+          <p id="holidayModeStatus" class="muted" role="status" aria-live="polite"></p>
+          <button id="holidayModeRetry" class="btn btn--primary" type="button" hidden>Перевірити ще раз</button>
+        </section>
         <details class="admin-card" id="visitStats">
           <summary>Відвідуваність сайту</summary>
           <p>
@@ -647,7 +657,7 @@
        ============================================ -->
 
   <script defer src="assets/js/admin-visit-stats.js?v=2"></script>
-  <script src="assets/js/admin.js?v=20260813"></script>
+  <script src="assets/js/admin.js?v=20261217-holiday1"></script>
 
 </body>
 </html>

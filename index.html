@@ -1733,6 +1733,276 @@
     }
 
   </style>
+  <style>
+/* Local design preview only. Theme is scoped to the existing hero. */
+.winter-hero {
+  position: relative;
+  isolation: isolate;
+  background: #071223;
+  overflow: clip;
+}
+.winter-hero::before,
+.winter-hero::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+}
+.winter-hero::before {
+  background: url("/assets/winter/shore.webp") center 52% / cover no-repeat;
+}
+.winter-hero::after {
+  background:
+    radial-gradient(ellipse at 50% 28%, rgba(4,13,30,.72), transparent 75%),
+    linear-gradient(180deg, rgba(3,10,19,.08), rgba(3,9,19,.27) 54%, transparent 88%, #020617 100%);
+}
+.winter-hero .hero-main {
+  position: relative;
+  padding: 84px max(24px, env(safe-area-inset-right)) 108px max(24px, env(safe-area-inset-left));
+}
+.winter-hero .hero-kicker-wrap { margin-bottom: 2px; }
+.winter-hero .hero-kicker, .winter-hero .hero-tag {
+  background: rgba(6,16,33,.88);
+  border-color: rgba(219,231,245,.40);
+  color: #faf4e8;
+}
+.winter-hero .hero-title {
+  margin: 12px 0 20px;
+  color: #ffd47c;
+  background: linear-gradient(179deg, #fff2c1 2%, #ffdf88 30%, #ffc454 54%, #ab651c 89%, #ffd37a 100%);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 2px 0 #613a1d) drop-shadow(0 5px 9px #000b);
+  white-space: nowrap;
+  animation: none;
+  transform: none;
+  opacity: 1;
+}
+.winter-hero .hero-title::before { content: none; }
+.winter-hero .hero-title::after {
+  opacity: 1;
+  bottom: -9px;
+  animation: none;
+  background: linear-gradient(90deg, transparent, #ffcc70, transparent);
+}
+.winter-hero .winter-greeting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin: 0 0 13px;
+  color: #ffe8b6;
+  font-size: clamp(.76rem,2.6vw,.92rem);
+  font-weight: 700;
+  letter-spacing: .045em;
+  text-shadow: 0 2px 6px #000, 0 0 18px #2d1b08;
+}
+.winter-hero .winter-greeting::before,
+.winter-hero .winter-greeting::after { content: "✦"; color: #ffc361; font-size: .65rem; }
+.winter-hero .hero-subtitle { color: #eef5ff; text-shadow: 0 2px 4px #000, 0 0 13px #000; }
+.winter-hero .home-action {
+  position: relative;
+  background: linear-gradient(145deg, rgba(17,37,59,.96), rgba(6,18,36,.97));
+  box-shadow: 0 7px 18px #03071088, inset 0 1px 0 #d5e9ffad;
+  border-top-color: #e0edffcc;
+}
+.winter-hero .home-action--live { background: linear-gradient(145deg, #2e1727f5, #0b172bf5); }
+.winter-hero .home-action--events { background: linear-gradient(145deg, #362b1cf7, #0d192bf5); }
+.winter-hero .home-action__text { color: #d8e2f0; }
+.winter-hero .home-install__button {
+  background: #0a1628f2;
+  border-color: #d49b49;
+  color: #ffdb90;
+}
+.winter-hero .home-action:focus-visible, .winter-hero .home-install__button:focus-visible {
+  outline: 3px solid #fff1c6;
+  outline-offset: 3px;
+}
+@media (max-width:640px) {
+  .winter-hero .hero-main { padding: 48px 16px 79px; }
+  .winter-hero .hero-title { font-size: clamp(27px,9.95vw,56px); letter-spacing: .015em; }
+  .winter-hero .hero-fish-overlay { width: 47px; height: 47px; flex-basis: 47px; }
+  .winter-hero .hero-subtitle { max-width: 100%; }
+  .winter-hero .hero-tags { margin-top: 14px; }
+  .winter-hero .home-actions { margin-top: 17px; }
+  .winter-hero .home-action { min-height: 94px; padding: 11px 10px; }
+  .winter-hero .home-action__icon { width: 28px; height: 28px; }
+}
+@media (max-width:360px) {
+  .winter-hero .hero-main { padding-inline: 13px; }
+  .winter-hero .hero-kicker-text { white-space: normal; }
+}
+html.sc-holiday body.home-page .main { padding-top: 0; }
+.winter-hero .hero-tag:first-child { column-gap: .28em; }
+
+/* Decorative only: no extra requests, no JS, no pointer capture. */
+.winter-hero .hero-title {
+  display: inline-block;
+  max-width: 100%;
+  isolation: isolate;
+}
+.winter-hero .winter-hat {
+  position: absolute;
+  width: .94em;
+  height: .79em;
+  left: -.48em;
+  top: -.39em;
+  z-index: 1;
+  transform: rotate(-7deg);
+  pointer-events: none;
+  overflow: visible;
+}
+.winter-hero .home-action::after {
+  content: "";
+  position: absolute;
+  z-index: 0;
+  top: 0;
+  left: 14%;
+  right: 14%;
+  height: 5px;
+  background:
+    radial-gradient(ellipse at 10% 0, #f8fbffb3, transparent 63%),
+    radial-gradient(ellipse at 73% 0, #edf5ffae, transparent 71%);
+  opacity: .78;
+  pointer-events: none;
+}
+.winter-hero .winter-snow {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.winter-hero .winter-snow i {
+  position: absolute;
+  left: var(--left);
+  top: var(--top);
+  width: var(--size);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #f0f7ff;
+  box-shadow: 0 0 3px #d2e6ff9c;
+  opacity: var(--alpha);
+  animation: winter-drift var(--time) ease-in-out infinite alternate;
+  animation-delay: var(--delay);
+}
+@keyframes winter-drift {
+  from { transform: translate3d(-6px,-22px,0); }
+  to { transform: translate3d(9px,55px,0); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .winter-hero .winter-snow i { animation: none !important; }
+}
+.winter-hero .home-action::after {
+  left: 8%;
+  right: 8%;
+  height: 5px;
+  background: linear-gradient(90deg, transparent, #f0f7ffbf 20%, #e1edffc9 63%, #f4f9ff92 84%, transparent);
+  clip-path: polygon(0 12%, 7% 7%, 14% 23%, 22% 5%, 29% 26%, 36% 12%, 43% 19%, 50% 4%, 56% 20%, 63% 8%, 72% 28%, 79% 12%, 86% 24%, 94% 12%, 100% 24%, 100% 35%, 94% 48%, 87% 67%, 79% 57%, 73% 75%, 65% 50%, 57% 81%, 50% 63%, 42% 74%, 36% 54%, 29% 72%, 22% 46%, 14% 62%, 7% 45%, 0 42%);
+}
+.winter-hero .hero-title {
+  display: block;
+  width: min(100%, 730px);
+  margin: -2px auto 22px;
+  line-height: 0;
+  background: none;
+  filter: none;
+}
+.winter-hero .winter-title-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.winter-hero .winter-logo-art {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 3px 5px #000b);
+}
+.winter-hero .hero-title::after {
+  width: min(61%, 410px);
+  bottom: -9px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent, #df7a27 26%, #fff3c1 48%, #f2a42d 61%, #cf3c25 82%, transparent);
+  box-shadow: 0 0 10px #ffaa3266;
+}
+.winter-hero .home-action::after {
+  top: -1px;
+  left: 0;
+  right: 0;
+  height: 15px;
+  background: url("/assets/winter/card-rim.svg") center top / 100% 100% no-repeat;
+  border-radius: inherit;
+  clip-path: none;
+  opacity: .96;
+}
+@media (max-width:640px) {
+  .winter-hero::before { background-position: right 52%; }
+  .winter-hero .hero-main { padding-top: 61px; }
+  .winter-hero .hero-title { width: calc(100% + 16px); max-width: none; margin-left: -8px; margin-right: -8px; }
+  .winter-hero .home-actions { width: 100%; max-width: none; }
+}
+@media (max-width:640px) {
+  .winter-hero .home-actions { margin-top: 24px; }
+}
+
+/* The approved visual replaces only the hero title when enabled. */
+.winter-hero .hero-title .sc-home-title-text {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.winter-hero .hero-tags { display: none; }
+
+/* Seasonal overlay is limited to the home page's mobile navigation. */
+@media (max-width: 860px) {
+  html.sc-holiday .home-page #nav {
+    border: 1.5px solid #ffcb66;
+    box-shadow: 0 0 13px #ef9d37a8, inset 0 0 10px #f1ab4266, 0 15px 30px #0206169e;
+    background:
+      linear-gradient(180deg, rgba(4,11,21,.07), rgba(4,10,25,.22) 46%, rgba(4,11,25,.09)),
+      url("/assets/winter/menu-shore.webp") center / cover no-repeat,
+      #142139;
+    padding-top: 16px;
+    padding-bottom: 44px;
+  }
+  html.sc-holiday .home-page #nav .nav__link {
+    position: relative;
+    background: linear-gradient(170deg,#0b1323f4,#192336f3);
+    border-color: #aab9c283;
+    color: #fbf8f0;
+  }
+  html.sc-holiday .home-page #nav .nav__link::before {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    left: 5%;
+    right: 5%;
+    top: -1px;
+    height: 9px;
+    border-radius: inherit;
+    background: url("/assets/winter/card-rim.svg") center top / 100% 100% no-repeat;
+    opacity: .9;
+  }
+  html.sc-holiday .home-page #nav .nav__link:hover,
+  html.sc-holiday .home-page #nav .nav__link--active {
+    border-color: #ecc477;
+    color: #ffe6a9;
+  }
+  html.sc-holiday .home-page #nav .nav__link:focus-visible {
+    outline-color: #ffd57d;
+  }
+}
+  </style>
 </head>
 
 <body class="home-page">
@@ -1836,6 +2106,7 @@
        HERO
        ======================================================= -->
 
+  <div id="scHomeHero">
   <section class="section container hero-main">
 
     <div class="hero-kicker-wrap">
@@ -1857,9 +2128,7 @@
 
     </div>
 
-    <h1 class="hero-title">
-      STOLAR CARP
-    </h1>
+    <h1 class="hero-title"><span class="sc-home-title-text">STOLAR CARP</span></h1>
 
     <p class="hero-subtitle">
       STOLAR CARP — це поєднання спортивної боротьби,
@@ -2029,6 +2298,8 @@
     </section>
 
   </section>
+  </div>
+  <template id="scHomeSnow"><span class="winter-snow" aria-hidden="true"><i style="--left:4.7%;--top:49.2%;--size:1.8px;--alpha:0.57;--time:8.7s;--delay:-1.8s"></i><i style="--left:88.8%;--top:54.1%;--size:2.3px;--alpha:0.45;--time:13.1s;--delay:-6.1s"></i><i style="--left:19.3%;--top:56.8%;--size:1.4px;--alpha:0.47;--time:8.8s;--delay:-6.5s"></i><i style="--left:85.3%;--top:77.3%;--size:2.1px;--alpha:0.50;--time:9.5s;--delay:-2.0s"></i><i style="--left:24.5%;--top:87.6%;--size:2.3px;--alpha:0.62;--time:11.6s;--delay:-0.6s"></i><i style="--left:82.8%;--top:54.2%;--size:1.5px;--alpha:0.41;--time:14.1s;--delay:-5.6s"></i><i style="--left:15.3%;--top:6.2%;--size:2.1px;--alpha:0.38;--time:11.0s;--delay:-3.2s"></i><i style="--left:88.5%;--top:48.9%;--size:1.2px;--alpha:0.43;--time:13.3s;--delay:-4.8s"></i><i style="--left:13.3%;--top:86.5%;--size:1.4px;--alpha:0.40;--time:14.5s;--delay:-3.8s"></i><i style="--left:86.9%;--top:6.3%;--size:1.4px;--alpha:0.29;--time:8.3s;--delay:-5.6s"></i><i style="--left:22.4%;--top:13.2%;--size:2.0px;--alpha:0.42;--time:11.4s;--delay:-1.8s"></i><i style="--left:95.4%;--top:60.4%;--size:1.7px;--alpha:0.42;--time:14.5s;--delay:-7.9s"></i><i style="--left:14.5%;--top:54.4%;--size:2.1px;--alpha:0.36;--time:13.6s;--delay:-4.0s"></i><i style="--left:86.0%;--top:83.6%;--size:1.7px;--alpha:0.35;--time:9.9s;--delay:-0.3s"></i><i style="--left:17.1%;--top:57.8%;--size:1.7px;--alpha:0.44;--time:11.4s;--delay:-7.4s"></i><i style="--left:81.0%;--top:47.7%;--size:1.8px;--alpha:0.55;--time:13.7s;--delay:-4.5s"></i><i style="--left:22.9%;--top:78.8%;--size:1.5px;--alpha:0.59;--time:8.7s;--delay:-5.5s"></i><i style="--left:93.1%;--top:50.4%;--size:1.7px;--alpha:0.61;--time:14.8s;--delay:-6.7s"></i><i style="--left:13.0%;--top:9.8%;--size:1.4px;--alpha:0.43;--time:8.7s;--delay:-6.0s"></i><i style="--left:84.5%;--top:44.4%;--size:1.0px;--alpha:0.24;--time:12.1s;--delay:-7.5s"></i><i style="--left:3.9%;--top:75.4%;--size:1.4px;--alpha:0.48;--time:13.3s;--delay:-7.7s"></i><i style="--left:90.4%;--top:61.2%;--size:1.2px;--alpha:0.36;--time:12.1s;--delay:-6.2s"></i><i style="--left:23.8%;--top:48.3%;--size:2.2px;--alpha:0.29;--time:9.6s;--delay:-4.7s"></i><i style="--left:97.0%;--top:82.8%;--size:1.8px;--alpha:0.27;--time:12.7s;--delay:-7.5s"></i><i style="--left:20.0%;--top:86.4%;--size:1.5px;--alpha:0.40;--time:13.7s;--delay:-4.2s"></i><i style="--left:79.5%;--top:5.3%;--size:1.2px;--alpha:0.58;--time:8.4s;--delay:-2.8s"></i><i style="--left:10.1%;--top:73.3%;--size:1.0px;--alpha:0.43;--time:10.3s;--delay:-2.4s"></i><i style="--left:82.5%;--top:14.9%;--size:2.5px;--alpha:0.46;--time:13.6s;--delay:-1.2s"></i><i style="--left:14.0%;--top:43.0%;--size:1.5px;--alpha:0.47;--time:12.7s;--delay:-0.6s"></i><i style="--left:84.2%;--top:21.6%;--size:2.5px;--alpha:0.26;--time:11.8s;--delay:-6.7s"></i></span></template>
 
   <!-- =======================================================
        ХТО МОЖЕ ВЗЯТИ УЧАСТЬ
@@ -3164,5 +3435,6 @@
 </script>
 
   <script defer src="/assets/js/visit-tracker.js"></script>
+<script defer src="/assets/js/home-holiday.js?v=20261217-1"></script>
 </body>
 </html>

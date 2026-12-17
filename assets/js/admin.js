@@ -52,6 +52,72 @@
     }
   }
 
+  // Settings are separate from settings/app (active competition, stage and LIVE).
+  function setupHolidaySwitch() {
+    const toggle = $("holidayModeToggle");
+    const status = $("holidayModeStatus");
+    const retry = $("holidayModeRetry");
+    if (!toggle || !status || !retry) return () => {};
+
+    const ref = db.collection("settings").doc("homeAppearance");
+    let operator = null;
+    let enabled = false;
+
+    function isCurrent(task) {
+      return Boolean(task && operator === task && auth.currentUser?.uid === task.uid);
+    }
+    function ready(message) {
+      toggle.checked = enabled;
+      toggle.disabled = false;
+      retry.hidden = true;
+      status.textContent = message || (enabled ? "Увімкнено" : "Вимкнено");
+    }
+    async function load(task) {
+      if (!isCurrent(task)) return;
+      toggle.disabled = true;
+      retry.hidden = true;
+      status.textContent = "Перевіряємо…";
+      try {
+        const snap = await ref.get({source: "server"});
+        if (!isCurrent(task)) return;
+        enabled = snap.data()?.holidayMode === true;
+        ready();
+      } catch (_) {
+        if (!isCurrent(task)) return;
+        retry.hidden = false;
+        status.textContent = "Не вдалося прочитати налаштування.";
+      }
+    }
+    retry.addEventListener("click", () => load(operator));
+    toggle.addEventListener("change", async () => {
+      const task = operator;
+      if (!isCurrent(task) || toggle.disabled) return;
+      const next = toggle.checked;
+      toggle.checked = enabled;
+      toggle.disabled = true;
+      status.textContent = "Зберігаємо…";
+      try {
+        await ref.set({holidayMode: next}, {merge: true});
+        if (!isCurrent(task)) return;
+        enabled = next;
+        ready(next ? "Святковий режим увімкнено." : "Святковий режим вимкнено.");
+      } catch (_) {
+        if (!isCurrent(task)) return;
+        status.textContent = "Не вдалося підтвердити збереження. Перевірте ще раз.";
+        retry.hidden = false;
+      }
+    });
+    return user => {
+      operator = user ? {uid: user.uid} : null;
+      enabled = false;
+      toggle.checked = false;
+      toggle.disabled = true;
+      retry.hidden = true;
+      status.textContent = "";
+      if (operator) load(operator);
+    };
+  }
+
   // ✅ Logout (admin -> auth.html + clear team caches)
   async function doLogout(){
     try{
@@ -141,8 +207,13 @@
       });
     });
 
+    const setHolidayOperator = setupHolidaySwitch();
+    let authChange = 0;
+
     // AUTH STATE (by role)
     auth.onAuthStateChanged(async (user) => {
+      const change = ++authChange;
+      setHolidayOperator(null);
       if(!user){
         setStatus("Потрібен вхід");
         setDebug("");
@@ -153,6 +224,7 @@
       }
 
       const ok = await requireAdmin(user);
+      if (change !== authChange || auth.currentUser?.uid !== user.uid) return;
       if(!ok){
         setStatus("Доступ заборонено ❌");
         setDebug("Цей акаунт не має ролі admin (users/{uid}.role).");
@@ -166,6 +238,7 @@
       setDebug("");
       hide(adminLogin);
       show(adminApp);
+      setHolidayOperator(user);
     });
   }
 

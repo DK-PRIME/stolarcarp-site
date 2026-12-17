@@ -58,68 +58,56 @@
 
   // Settings are separate from settings/app (active competition, stage and LIVE).
   function setupHolidaySwitch() {
-    const toggle = $("holidayModeToggle");
-    const status = $("holidayModeStatus");
-    const retry = $("holidayModeRetry");
-    if (!toggle || !status || !retry) return () => {};
-
+    const button = $("holidayModeToggle");
+    if (!button) return () => {};
     const ref = db.collection("settings").doc("homeAppearance");
     let operator = null;
-    let enabled = false;
+    let enabled = null;
 
     function isCurrent(task) {
       return Boolean(task && operator === task && auth.currentUser?.uid === task.uid);
     }
-    function ready(message) {
-      toggle.checked = enabled;
-      toggle.disabled = false;
-      retry.hidden = true;
-      status.textContent = message || (enabled ? "Увімкнено" : "Вимкнено");
+    function label(text, busy = false) {
+      button.textContent = text;
+      button.disabled = busy;
+    }
+    function ready(value) {
+      enabled = value;
+      rememberHomeAppearance(value);
+      label(value ? "Вимкнути святковий режим" : "Увімкнути святковий режим");
+    }
+    function unavailable() {
+      enabled = null;
+      label("Не вдалося. Спробувати ще раз");
     }
     async function load(task) {
       if (!isCurrent(task)) return;
-      toggle.disabled = true;
-      retry.hidden = true;
-      status.textContent = "Перевіряємо…";
+      label("Перевіряємо режим…", true);
       try {
         const snap = await ref.get({source: "server"});
-        if (!isCurrent(task)) return;
-        enabled = snap.data()?.holidayMode === true;
-        rememberHomeAppearance(enabled);
-        ready();
+        if (isCurrent(task)) ready(snap.data()?.holidayMode === true);
       } catch (_) {
-        if (!isCurrent(task)) return;
-        retry.hidden = false;
-        status.textContent = "Не вдалося прочитати налаштування.";
+        if (isCurrent(task)) unavailable();
       }
     }
-    retry.addEventListener("click", () => load(operator));
-    toggle.addEventListener("change", async () => {
+    button.addEventListener("click", async () => {
       const task = operator;
-      if (!isCurrent(task) || toggle.disabled) return;
-      const next = toggle.checked;
-      toggle.checked = enabled;
-      toggle.disabled = true;
-      status.textContent = "Зберігаємо…";
+      if (!isCurrent(task) || button.disabled) return;
+      if (enabled === null) return load(task);
+      const next = !enabled;
+      label("Зберігаємо…", true);
       try {
         await ref.set({holidayMode: next}, {merge: true});
-        if (!isCurrent(task)) return;
-        enabled = next;
-        rememberHomeAppearance(enabled);
-        ready(next ? "Святковий режим увімкнено." : "Святковий режим вимкнено.");
+        if (isCurrent(task)) ready(next);
       } catch (_) {
-        if (!isCurrent(task)) return;
-        status.textContent = "Не вдалося підтвердити збереження. Перевірте ще раз.";
-        retry.hidden = false;
+        // A repeated click reads the server first rather than repeating the write.
+        if (isCurrent(task)) unavailable();
       }
     });
     return user => {
       operator = user ? {uid: user.uid} : null;
-      enabled = false;
-      toggle.checked = false;
-      toggle.disabled = true;
-      retry.hidden = true;
-      status.textContent = "";
+      enabled = null;
+      label("Святковий режим…", true);
       if (operator) load(operator);
     };
   }

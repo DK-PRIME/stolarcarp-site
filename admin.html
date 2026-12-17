@@ -399,8 +399,17 @@
       }
     }
   </style>
-<link rel="stylesheet" href="/assets/css/holiday-header.css?v=3">
-<script src="/assets/js/holiday-header.js?v=1"></script>
+<link rel="stylesheet" href="/assets/css/holiday-header.css?v=6">
+<script defer src="/assets/js/config.js"></script>
+<script src="/assets/js/site-theme.js?v=1"></script>
+<script src="/assets/js/holiday-header.js?v=2"></script>
+<style>
+.site-theme-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:10px 0 14px;font-weight:750}
+.site-theme-line select,.site-theme-line button{min-height:44px;padding:6px 12px;border-radius:12px;background:#141e34;color:#fff;border:1px solid #816339;font:inherit}
+.site-theme-line select{min-width:145px;max-width:100%;color:#ffdf8c}
+.site-theme-line [role=status]{flex-basis:100%;font-weight:400;color:#e6ca95}
+.site-theme-line [role=status]:empty,.site-theme-line button[hidden]{display:none}
+</style>
 </head>
 
 <body>
@@ -408,7 +417,7 @@
   <!-- ============================================
        ХЕДЕР
        ============================================ -->
-  <header class="header">
+  <header class="header header--aligned">
     <div class="container header__row">
 
       <a class="logo" href="index.html">
@@ -416,19 +425,20 @@
         <span class="logo__text">STOLAR CARP</span>
       </a>
 
-      <nav class="nav">
+      <nav class="nav" id="nav" aria-label="Навігація адмінки">
         <a href="live.html" class="nav__link">Live</a>
         <a href="rating.html" class="nav__link">Рейтинг</a>
         <a href="auth.html" class="nav__link">Акаунт</a>
       </nav>
 
-      <button
-        class="header-logout"
-        id="btnAdminLogout"
-        type="button"
-        title="Вийти з адмінки"
-      >
-        Вийти
+      <div class="cabinet-header-actions admin-header-actions">
+        <a class="cabinet-header-home" id="adminHeaderHome" href="/index.html" aria-label="Головна" title="Головна">🏠</a>
+        <button class="header-logout cabinet-header-logout" id="btnAdminLogout" type="button"
+                title="Вийти з адмінки" aria-label="Вийти з адмінки">🚪</button>
+      </div>
+      <button class="burger" id="burger" type="button" aria-label="Відкрити меню"
+              aria-controls="nav" aria-expanded="false">
+        <span></span><span></span><span></span>
       </button>
 
     </div>
@@ -531,10 +541,17 @@
            ГОЛОВНЕ МЕНЮ АДМІНІСТРАТОРА
            ============================================ -->
       <div id="adminApp" class="hidden">
-        <button id="holidayModeToggle" class="btn btn--primary" type="button"
-                style="margin-bottom:12px;min-height:44px" disabled aria-live="polite">
-          Святковий режим…
-        </button>
+        <div class="site-theme-line">
+          <label for="siteThemeSelect">Тема сайту</label>
+          <select id="siteThemeSelect" disabled>
+            <option value="" disabled selected>Завантажую…</option>
+            <option value="standard">Звичайна</option>
+            <option value="christmas">Різдвяна</option>
+            <option value="easter">Великодня</option>
+          </select>
+          <span id="siteThemeStatus" role="status"></span>
+          <button id="siteThemeRetry" type="button" hidden>Перевірити ще раз</button>
+        </div>
         <details class="admin-card" id="visitStats">
           <summary>Відвідуваність сайту</summary>
           <p>
@@ -653,7 +670,7 @@
        ============================================ -->
 
   <script defer src="assets/js/admin-visit-stats.js?v=2"></script>
-  <script src="assets/js/admin.js?v=20261217-holiday4"></script>
+  <script src="assets/js/admin.js?v=20261218-theme1"></script>
 
 </body>
 </html>

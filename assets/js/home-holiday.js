@@ -28,7 +28,7 @@
         ref.get({source: "server"}),
         new Promise(resolve => { timeoutId = setTimeout(() => resolve(null), 7000); })
       ]);
-      if (setting) boot.server(setting.data()?.holidayMode === true, started);
+      if (setting) boot.server(window.scSiteTheme.from(setting.data()), started);
       else boot.unavailable();
     } catch (_) {
       boot.unavailable();

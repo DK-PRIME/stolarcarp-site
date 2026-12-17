@@ -52,64 +52,64 @@
     }
   }
 
-  function rememberHomeAppearance(enabled) {
-    const state = {enabled, at: Date.now()};
-    try { localStorage.setItem("sc.homeAppearance.fast.v1", JSON.stringify(state)); } catch (_) {}
-    window.dispatchEvent(new CustomEvent("sc:home-appearance", {detail: state}));
-  }
-
-  // Settings are separate from settings/app (active competition, stage and LIVE).
+  // Appearance is independent of settings/app (active stage, LIVE and competitions).
   function setupHolidaySwitch() {
-    const button = $("holidayModeToggle");
-    if (!button) return () => {};
+    const select = $("siteThemeSelect");
+    const retry = $("siteThemeRetry");
+    const status = $("siteThemeStatus");
+    const theme = window.scSiteTheme;
+    if (!select || !retry || !status || !theme) return () => {};
     const ref = db.collection("settings").doc("homeAppearance");
     let operator = null;
-    let enabled = null;
+    let saved = null;
 
     function isCurrent(task) {
       return Boolean(task && operator === task && auth.currentUser?.uid === task.uid);
     }
-    function label(text, busy = false) {
-      button.textContent = text;
-      button.disabled = busy;
+    function notify(text, busy, retryVisible = false) {
+      status.textContent = text;
+      select.disabled = busy || saved === null;
+      retry.hidden = !retryVisible;
     }
     function ready(value) {
-      enabled = value;
-      rememberHomeAppearance(value);
-      label(value ? "Вимкнути святковий режим" : "Увімкнути святковий режим");
-    }
-    function unavailable() {
-      enabled = null;
-      label("Не вдалося. Спробувати ще раз");
+      saved = value;
+      select.value = value;
+      const state = theme.remember(value);
+      window.dispatchEvent(new CustomEvent("sc:home-appearance", {detail: state}));
+      notify("", false);
     }
     async function load(task) {
       if (!isCurrent(task)) return;
-      label("Перевіряємо режим…", true);
+      notify("Перевіряю тему…", true);
       try {
         const snap = await ref.get({source: "server"});
-        if (isCurrent(task)) ready(snap.data()?.holidayMode === true);
+        if (isCurrent(task)) ready(theme.from(snap.data()));
       } catch (_) {
-        if (isCurrent(task)) unavailable();
+        if (isCurrent(task)) { saved = null; notify("Не вдалося перевірити тему.", false, true); }
       }
     }
-    button.addEventListener("click", async () => {
+    select.addEventListener("change", async () => {
       const task = operator;
-      if (!isCurrent(task) || button.disabled) return;
-      if (enabled === null) return load(task);
-      const next = !enabled;
-      label("Зберігаємо…", true);
+      const next = select.value;
+      if (!isCurrent(task) || select.disabled || !theme.valid(next) || next === saved) return;
+      const prior = saved;
+      notify("Зберігаю…", true);
       try {
-        await ref.set({holidayMode: next}, {merge: true});
+        await ref.set({theme: next, holidayMode: next === "christmas"}, {merge: true});
         if (isCurrent(task)) ready(next);
       } catch (_) {
-        // A repeated click reads the server first rather than repeating the write.
-        if (isCurrent(task)) unavailable();
+        if (!isCurrent(task)) return;
+        select.value = prior;
+        saved = null;
+        notify("Не вдалося підтвердити збереження.", false, true);
       }
     });
+    retry.addEventListener("click", () => load(operator));
     return user => {
       operator = user ? {uid: user.uid} : null;
-      enabled = null;
-      label("Святковий режим…", true);
+      saved = null;
+      select.value = "";
+      notify(operator ? "Перевіряю тему…" : "", true);
       if (operator) load(operator);
     };
   }

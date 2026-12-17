@@ -1,12 +1,12 @@
 /* Appearance only. The page owns navigation, links, auth and menu behavior. */
 :root { --sc-header-art: url("/assets/winter/header-art.webp"); }
-:is(.sc-holiday,.sc-winter-header) header.header {
+:is(.sc-holiday,.sc-winter-header,.sc-easter) header.header {
   isolation: isolate;
   background: linear-gradient(150deg,#071524,#040d17) !important;
   border-bottom: 2px solid #fbbd47;
   border-image: linear-gradient(90deg,#ce6f0b,#ffdc6b 25%,#fff3ae 50%,#f4a419 75%,#ba5b0c) 1;
 }
-:is(.sc-holiday,.sc-winter-header) header.header::before {
+:is(.sc-holiday,.sc-winter-header,.sc-easter) header.header::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -16,12 +16,12 @@
   mask-image: linear-gradient(#000 33%,#000b 64%,transparent);
   pointer-events: none;
 }
-:is(.sc-holiday,.sc-winter-header) header.header .header__row {
+:is(.sc-holiday,.sc-winter-header,.sc-easter) header.header .header__row {
   padding-top: max(7px, .75vw);
   padding-bottom: 4px;
 }
-:is(.sc-holiday,.sc-winter-header) header.header .logo__mark { position: relative; }
-:is(.sc-holiday,.sc-winter-header) header.header .logo__mark::after {
+:is(.sc-holiday,.sc-winter-header,.sc-easter) header.header .logo__mark { position: relative; }
+:is(.sc-holiday,.sc-winter-header,.sc-easter) header.header .logo__mark::after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -60,8 +60,8 @@
   }
 }
 @media (max-width: 420px) {
-  :is(.sc-holiday,.sc-winter-header) header.header .logo { min-width: 0; gap: 7px; }
-  :is(.sc-holiday,.sc-winter-header) header.header .logo__text { white-space: nowrap; font-size: clamp(.73rem,3.25vw,1rem); }
+  :is(.sc-holiday,.sc-winter-header,.sc-easter) header.header .logo { min-width: 0; gap: 7px; }
+  :is(.sc-holiday,.sc-winter-header,.sc-easter) header.header .logo__text { white-space: nowrap; font-size: clamp(.73rem,3.25vw,1rem); }
   .sc-holiday .home-page header.header :is(#headerLogoutBtn,#headerLoginBtn) { margin-right: 0; }
 }
 
@@ -89,7 +89,7 @@ html body header.header .header__row .logo .logo__text {
     font-size: .92rem;
   }
 
-  html:is(.sc-holiday,.sc-winter-header) body header.header .header__row .logo .logo__text {
+  html:is(.sc-holiday,.sc-winter-header,.sc-easter) body header.header .header__row .logo .logo__text {
     font-size: clamp(.73rem, 3.25vw, 1rem);
   }
 }
@@ -106,7 +106,7 @@ html body header.header .header__row .logo .logo__text {
     --sc-aligned-first: calc(44px + var(--sc-aligned-gap));
     --sc-aligned-second: calc(var(--sc-aligned-first) + var(--sc-aligned-action) + var(--sc-aligned-gap));
   }
-  html:is(.sc-holiday,.sc-winter-header) body header.header.header--aligned {
+  html:is(.sc-holiday,.sc-winter-header,.sc-easter) body header.header.header--aligned {
     border-bottom-width: 2px;
     --sc-aligned-height: 72px;
     --sc-aligned-mid: calc(50% + 1.5px);
@@ -126,7 +126,7 @@ html body header.header .header__row .logo .logo__text {
     justify-content: space-between;
     gap: 0;
   }
-  html:is(.sc-holiday,.sc-winter-header) body header.header.header--aligned .header__row {
+  html:is(.sc-holiday,.sc-winter-header,.sc-easter) body header.header.header--aligned .header__row {
     padding-top: 3px;
   }
   html body header.header.header--aligned .header__row .logo {
@@ -139,7 +139,7 @@ html body header.header .header__row .logo .logo__text {
     padding: 0;
     gap: 10px;
   }
-  html:is(.sc-holiday,.sc-winter-header) body header.header.header--aligned .header__row .logo {
+  html:is(.sc-holiday,.sc-winter-header,.sc-easter) body header.header.header--aligned .header__row .logo {
     gap: 7px;
   }
   html body header.header.header--aligned .header__row .logo__mark {
@@ -192,4 +192,162 @@ html body header.header .header__row .logo .logo__text {
   html body header.header.header--aligned .header__row .logo .logo__text {
     font-size: clamp(.73rem, 3.25vw, .92rem);
   }
+}
+
+/* Easter uses the same header geometry and original button actions. */
+html.sc-easter { --sc-header-art: url("/assets/easter/header-art.webp"); }
+.sc-easter header.header::before {
+  height: clamp(18px, 4vw, 33px);
+  background-size: 100% auto;
+  mask-image: linear-gradient(#000 20%,#000a 62%,transparent);
+}
+.sc-easter header.header .logo__mark::after { display: none; }
+@media (forced-colors: none) {
+  html.sc-easter body header.header.header--aligned .header__row
+  :is(#headerLoginBtn,#headerLogoutBtn,.cabinet-header-home,#cabinetHeaderLogout):not([hidden]) {
+    position: relative;
+    width: clamp(44px,7.8vw,64px);
+    height: clamp(44px,7.8vw,64px);
+    flex: 0 0 auto;
+    font-size: 0;
+    border: 0;
+    border-radius: 12px;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+  html.sc-easter body header.header.header--aligned .header__row
+  :is(#headerLoginBtn,#headerLogoutBtn,.cabinet-header-home,#cabinetHeaderLogout):not([hidden])::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--sc-header-art) var(--sc-egg-position, 84.6% 6%) / 675% auto no-repeat;
+    mask-image: radial-gradient(ellipse at 50% 50%,#000 54%,#000d 67%,transparent 75%);
+    pointer-events: none;
+  }
+  .sc-easter :is(#headerLoginBtn[href*="cabinet"],.cabinet-header-home) {
+    --sc-egg-position: 67% 6%;
+  }
+  @media (max-width: 860px) {
+    html.sc-easter body header.header.header--aligned .header__row
+    :is(#headerLoginBtn,#headerLogoutBtn):not([hidden]) {
+      position: absolute;
+    }
+  }
+}
+
+.sc-easter .home-page .main { padding-top: 0; }
+.sc-easter #scHomeHero {
+  position: relative;
+  isolation: isolate;
+  background: #071223;
+}
+.sc-easter #scHomeHero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    linear-gradient(180deg,#03112324 9%,transparent 33%,#07122300 50%,#071223 80%),
+    url("/assets/easter/home.webp") center top / min(100%,760px) auto no-repeat;
+}
+.sc-easter #scHomeHero .hero-main {
+  padding-top: clamp(40px, 7vw, 80px);
+}
+.sc-easter #scHomeHero .hero-title {
+  color: #ffcf74;
+  -webkit-text-fill-color: #ffcf74;
+  background: none;
+  text-shadow: 0 2px 4px #0a1023, 0 5px 22px #0a1023;
+}
+.sc-easter #scHomeHero .hero-tags { display: none; }
+.sc-easter #scHomeHero .hero-subtitle {
+  margin-top: clamp(190px, 73vw, 465px);
+  text-shadow: 0 2px 6px #061120, 0 0 18px #061120;
+}
+.sc-easter #scHomeHero .home-action { border-color: #ac7f45; }
+@media (max-width: 860px) {
+  html.sc-easter body header.header.header--aligned #nav {
+    border: 1px solid #b38a4d;
+    background:
+      linear-gradient(180deg,#0513271a,#06122530 45%,#050f1680),
+      url("/assets/easter/menu.webp") center center / cover no-repeat,
+      #071223;
+  }
+  html.sc-easter body header.header.header--aligned #nav .nav__link {
+    background: #091424da;
+    border-color: #c29653;
+  }
+}
+
+/* Keep the site shell recognizable even when no seasonal theme is selected. */
+html:not(.sc-holiday,.sc-winter-header,.sc-easter) body header.header.header--aligned {
+  background: rgba(11,11,15,.97) !important;
+  border-bottom: 1px solid #222;
+}
+html body header.header.header--aligned .header__row .logo .logo__mark {
+  background: linear-gradient(135deg,#ffcc00,#d72638);
+  color: #000;
+}
+.header.header--aligned .admin-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+.header.header--aligned .admin-header-actions :is(#adminHeaderHome,#btnAdminLogout) {
+  box-sizing: border-box;
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+  margin: 0;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  border: 1px solid #73819e85;
+  border-radius: 50%;
+  color: #fff;
+  background: #10182c;
+  text-decoration: none;
+  line-height: 1;
+  font-size: 1.08rem;
+  cursor: pointer;
+}
+.header.header--aligned .admin-header-actions #btnAdminLogout {
+  border-color: #ff777670;
+  background: #341719;
+}
+@media (max-width: 860px) {
+  html body header.header.header--aligned .header__row .admin-header-actions {
+    gap: var(--sc-aligned-gap);
+  }
+  html body header.header.header--aligned .admin-header-actions :is(#adminHeaderHome,#btnAdminLogout) {
+    width: var(--sc-aligned-action);
+    height: var(--sc-aligned-action);
+  }
+}
+@media (forced-colors: none) {
+  html:is(.sc-winter-header,.sc-easter) body header.header.header--aligned .admin-header-actions
+  :is(#adminHeaderHome,#btnAdminLogout) {
+    width: clamp(44px,7.8vw,64px);
+    height: clamp(44px,7.8vw,64px);
+    border: 0;
+    background: transparent;
+    font-size: 0;
+    box-shadow: none;
+  }
+  html:is(.sc-winter-header,.sc-easter) body header.header.header--aligned .admin-header-actions
+  :is(#adminHeaderHome,#btnAdminLogout)::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--sc-header-art) var(--sc-admin-ornament-position, 83% 28%) / var(--sc-admin-ornament-size, 645%) auto no-repeat;
+    mask-image: radial-gradient(ellipse at 50% 54%,#000 51%,#000b 65%,transparent 76%);
+    pointer-events: none;
+  }
+  .sc-winter-header #adminHeaderHome { --sc-admin-ornament-position: 64.1% 29%; }
+  .sc-easter #adminHeaderHome { --sc-admin-ornament-position: 67% 6%; }
+  .sc-easter #btnAdminLogout { --sc-admin-ornament-position: 84.6% 6%; }
+  .sc-easter .admin-header-actions { --sc-admin-ornament-size: 675%; }
 }

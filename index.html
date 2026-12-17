@@ -2019,11 +2019,13 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   line-height: 1.45;
 }
 </style>
+<script src="/assets/js/site-theme.js?v=1"></script>
 <script>
 (function () {
   "use strict";
   const root = document.documentElement;
-  const key = "sc.homeAppearance.fast.v1";
+  const theme = window.scSiteTheme;
+  if (!theme) return;
   let view = null;
   let timer;
   let image;
@@ -2031,15 +2033,8 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   let mounted = false;
   let appearanceGeneration = 0;
   const started = Date.now();
-  function read() {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key));
-      if (typeof saved?.enabled === "boolean" && Number.isSafeInteger(saved.at)) return saved;
-    } catch (_) {}
-    return null;
-  }
   function mount() {
-    if (view !== true || mounted) return;
+    if (view !== "christmas" || mounted) return;
     const hero = document.getElementById("scHomeHero");
     const title = hero?.querySelector(".hero-title");
     const snow = document.getElementById("scHomeSnow");
@@ -2051,17 +2046,19 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
     const painting = appearanceGeneration;
     const art = image;
     art.decode().then(() => {
-      if (view !== true || painting !== appearanceGeneration) return;
+      if (view !== "christmas" || painting !== appearanceGeneration) return;
       title.append(art);
       hero.classList.add("winter-art-ready");
     }).catch(() => {});
   }
-  function present(enabled, fromServer = false) {
-    if (view === enabled || (view !== null && !fromServer)) return;
-    view = enabled;
+  function present(next, fromServer = false) {
+    if (view === next || (view !== null && !fromServer)) return;
+    view = next;
+    const enabled = next === "christmas";
     appearanceGeneration++;
     clearTimeout(timer);
     root.classList.toggle("sc-holiday", enabled);
+    root.classList.toggle("sc-easter", next === "easter");
     if (enabled) {
       image = new Image();
       image.alt = "";
@@ -2079,30 +2076,33 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
     }
     root.classList.remove("sc-holiday-pending");
   }
-  const cached = read();
+  const cached = theme.read();
   if (cached && cached.at <= started && started - cached.at < 20000) {
-    present(cached.enabled);
+    present(cached.theme);
   } else {
     root.classList.add("sc-holiday-pending");
-    timer = setTimeout(() => present(false), 1100);
+    timer = setTimeout(() => present("standard"), 1100);
   }
+  window.addEventListener("storage", event => {
+    if (event.key === theme.key) present(theme.read()?.theme || "standard", true);
+  });
   window.scHomeAppearanceBoot = {
     mount,
-    server(enabled, requestedAt) {
+    server(next, requestedAt) {
       // A newer confirmed choice in this browser wins over an older in-flight read.
-      const existing = read();
+      const existing = theme.read();
       if (existing && existing.at > requestedAt) {
-        present(existing.enabled, true);
+        present(existing.theme, true);
         return;
       }
-      try { localStorage.setItem(key, JSON.stringify({enabled, at: Date.now()})); } catch (_) {}
-      present(enabled, true);
+      theme.remember(next);
+      present(next, true);
     },
-    unavailable() { present(false); }
+    unavailable() { present("standard"); }
   };
 })();
 </script>
-<link rel="stylesheet" href="/assets/css/holiday-header.css?v=4">
+<link rel="stylesheet" href="/assets/css/holiday-header.css?v=6">
 </head>
 
 <body class="home-page">
@@ -3537,6 +3537,6 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
 </script>
 
   <script defer src="/assets/js/visit-tracker.js"></script>
-<script defer src="/assets/js/home-holiday.js?v=20261217-3"></script>
+<script defer src="/assets/js/home-holiday.js?v=20261218-theme1"></script>
 </body>
 </html>

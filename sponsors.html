@@ -2158,72 +2158,6 @@
     }
 
     /* =====================================================
-       SPONSORS • MERGE DEFAULT + FIRESTORE
-       ===================================================== */
-
-    function sponsorIdentity(sponsor) {
-      const website = safeUrl(
-        sponsor.websiteUrl
-      );
-
-      if (website) {
-        try {
-          return new URL(website)
-            .hostname
-            .replace(/^www\./, "")
-            .toLowerCase();
-
-        } catch (_) {}
-      }
-
-      return safeText(
-        sponsor.name
-      ).toLowerCase();
-    }
-
-    function mergeSponsors(remoteSponsors) {
-      const merged = DEFAULT_SPONSORS.map(
-        item => ({ ...item })
-      );
-
-      remoteSponsors.forEach(remote => {
-        if (!remote) return;
-
-        const remoteIdentity =
-          sponsorIdentity(remote);
-
-        const index = merged.findIndex(
-          local => {
-            return (
-              local.id === remote.id ||
-              (
-                remoteIdentity &&
-                sponsorIdentity(local) ===
-                  remoteIdentity
-              ) ||
-              (
-                safeText(local.name).toLowerCase() ===
-                safeText(remote.name).toLowerCase()
-              )
-            );
-          }
-        );
-
-        if (index >= 0) {
-          merged[index] = {
-            ...merged[index],
-            ...remote
-          };
-
-        } else {
-          merged.push(remote);
-        }
-      });
-
-      return merged;
-    }
-
-    /* =====================================================
        FIREBASE
        ===================================================== */
 
@@ -2240,44 +2174,6 @@
       }
 
       return false;
-    }
-
-    async function loadSponsors() {
-      renderSponsors(DEFAULT_SPONSORS);
-
-      const ready =
-        await waitForFirebase();
-
-      if (!ready) {
-        console.warn(
-          "[Sponsors] Firebase недоступний."
-        );
-        return;
-      }
-
-      try {
-        const snapshot = await db
-          .collection("sponsors")
-          .where("active", "==", true)
-          .get();
-
-        const sponsors = snapshot.docs.map(
-          doc => ({
-            id: doc.id,
-            ...doc.data()
-          })
-        );
-
-        renderSponsors(
-          mergeSponsors(sponsors)
-        );
-
-      } catch (error) {
-        console.warn(
-          "[Sponsors] Firestore:",
-          error
-        );
-      }
     }
 
     /* =====================================================
@@ -2559,7 +2455,7 @@
          LOAD SPONSORS
          =================================================== */
 
-      loadSponsors();
+      renderSponsors(DEFAULT_SPONSORS);
     }
 
     if (

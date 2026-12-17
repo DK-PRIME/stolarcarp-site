@@ -2879,130 +2879,6 @@
   }
 
   /* =====================================================
-     SPONSOR IDENTITY
-     ===================================================== */
-
-  function sponsorIdentity(sponsor) {
-    const website = safeUrl(
-      sponsor.websiteUrl
-    );
-
-    if (website) {
-      try {
-        return new URL(website)
-          .hostname
-          .replace(/^www\./, "")
-          .toLowerCase();
-      } catch (_) {}
-    }
-
-    return safeText(
-      sponsor.name
-    ).toLowerCase();
-  }
-
-  /* =====================================================
-     MERGE DEFAULT + FIRESTORE
-     ===================================================== */
-
-  function mergeSponsors(remoteSponsors) {
-    const merged = DEFAULT_SPONSORS.map(
-      item => ({ ...item })
-    );
-
-    remoteSponsors.forEach(remote => {
-      if (!remote) return;
-
-      const identity = sponsorIdentity(remote);
-
-      const index = merged.findIndex(local => {
-        return (
-          local.id === remote.id ||
-          (
-            identity &&
-            sponsorIdentity(local) === identity
-          ) ||
-          (
-            safeText(local.name).toLowerCase() ===
-            safeText(remote.name).toLowerCase()
-          )
-        );
-      });
-
-      if (index >= 0) {
-        merged[index] = {
-          ...merged[index],
-          ...remote
-        };
-      } else {
-        merged.push(remote);
-      }
-    });
-
-    return merged;
-  }
-
-  /* =====================================================
-     WAIT FOR FIREBASE
-     ===================================================== */
-
-  async function waitForFirebase() {
-    for (let i = 0; i < 120; i++) {
-      if (window.scDb) {
-        return window.scDb;
-      }
-
-      await new Promise(resolve => {
-        setTimeout(resolve, 100);
-      });
-    }
-
-    return null;
-  }
-
-  /* =====================================================
-     LOAD SPONSORS
-     ===================================================== */
-
-  async function loadSponsors() {
-    renderSponsors(DEFAULT_SPONSORS);
-
-    const db = await waitForFirebase();
-
-    if (!db) {
-      console.warn(
-        "[Home Sponsors] Firebase недоступний."
-      );
-
-      return;
-    }
-
-    try {
-      const snapshot = await db
-        .collection("sponsors")
-        .where("active", "==", true)
-        .get();
-
-      const remoteSponsors = snapshot.docs.map(
-        doc => ({
-          id: doc.id,
-          ...doc.data()
-        })
-      );
-
-      renderSponsors(
-        mergeSponsors(remoteSponsors)
-      );
-
-    } catch (error) {
-      console.warn(
-        "[Home Sponsors] Firestore:",
-        error
-      );
-    }
-  }
-
-  /* =====================================================
      CARD NUMBER • BLUR / REVEAL
      ===================================================== */
 
@@ -3272,7 +3148,7 @@
       handleModalKeyboard
     );
 
-    loadSponsors();
+    renderSponsors(DEFAULT_SPONSORS);
   }
 
   if (document.readyState === "loading") {

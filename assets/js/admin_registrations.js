@@ -349,6 +349,10 @@
     stageOrderByKey: new Map(),
     unsubRegs: null,
     unsubDeleted: null,
+    accessReady: false,
+    authGeneration: 0,
+    deletedGeneration: 0,
+    deletedStatus: "idle",
 
     // Зберігаємо відкриті/закриті групи між LIVE-оновленнями.
     groupOpenState: new Map()
@@ -581,7 +585,7 @@
       const s = r.status || "unknown";
 
       const label =
-        s === "pending_payment" ? "Очікує оплату" :
+        s === "pending_payment" ? "Не оплачено" :
         s === "confirmed" ? "Підтверджено" :
         s === "cancelled" ? "Скасовано" :
         s;
@@ -1024,9 +1028,6 @@
       ${r.cancelledAt
         ? `Скасовано: ${utils.escapeHtml(utils.fmtTs(r.cancelledAt))}<br>`
         : ""}
-      ${r.restoredAt
-        ? `Відновлено: ${utils.escapeHtml(utils.fmtTs(r.restoredAt))}<br>`
-        : ""}
     `;
 
     details.appendChild(summary);
@@ -1064,7 +1065,9 @@
 
     btnCancel.textContent = oldCancelledPayment
       ? "Очистити стару оплату"
-      : "Скасувати";
+      : r.status === "confirmed"
+        ? "Скасувати підтвердження оплати"
+        : "Скасувати заявку";
 
     // Стару скасовану заявку з confirmedAt дозволяємо виправити.
     btnCancel.disabled =
@@ -1207,6 +1210,7 @@
 
           if (els.statusFilter) {
             els.statusFilter.value = "all";
+            watchers.syncDeleted();
           }
 
           filters.apply();
@@ -1293,9 +1297,12 @@
         const alreadyCancelled =
           r.status === "cancelled";
 
+        const undoPayment = r.status === "confirmed";
         const question = alreadyCancelled
           ? `Очистити стару відмітку оплати для "${titleMain}"?`
-          : `Скасувати заявку "${titleMain}"?`;
+          : undoPayment
+            ? `Позначити "${titleMain}" як «Не оплачено»? Заявка залишиться в списку.`
+            : `Скасувати заявку "${titleMain}"?`;
 
         if (!confirm(question)) {
           return;
@@ -1307,7 +1314,7 @@
           utils.setMsg(
             alreadyCancelled
               ? "Очищаю стару оплату..."
-              : "Скасовую...",
+              : undoPayment ? "Знімаю підтвердження оплати..." : "Скасовую заявку...",
             true
           );
 
@@ -1317,16 +1324,19 @@
           const batch = db.batch();
 
           // Видаляємо саме ЧИННЕ підтвердження оплати.
-          // Заявка залишається у базі зі статусом cancelled.
+          // Скасування підтвердження оплати не скасовує саму заявку.
           const cancelData = {
-            status: "cancelled",
+            status: undoPayment ? "pending_payment" : "cancelled",
             confirmedAt: FV.delete(),
             confirmedBy: FV.delete()
           };
 
           // Для старих скасованих заявок
           // не переписуємо початкову дату скасування.
-          if (!alreadyCancelled) {
+          if (undoPayment) {
+            cancelData.cancelledAt = FV.delete();
+            cancelData.cancelledBy = FV.delete();
+          } else if (!alreadyCancelled) {
             cancelData.cancelledAt = ts;
             cancelData.cancelledBy = state.currentUser.uid;
           }
@@ -1348,7 +1358,7 @@
           utils.setMsg(
             alreadyCancelled
               ? "Стару відмітку оплати очищено"
-              : "Заявку скасовано",
+              : undoPayment ? "Не оплачено" : "Заявку скасовано",
             true
           );
 
@@ -1519,6 +1529,17 @@
         els.qInput?.value || ""
       ).trim().toLowerCase();
 
+      if (sf === "deleted" && state.deletedStatus !== "ready") {
+        if (els.list) {
+          els.list.textContent = state.deletedStatus === "error"
+            ? "Не вдалося завантажити видалені заявки. Оберіть цей фільтр повторно."
+            : state.deletedStatus === "loading"
+              ? "Завантажую видалені заявки…"
+              : "";
+        }
+        return;
+      }
+
       const source = sf === "deleted"
         ? state.allDeleted
         : state.allRegs;
@@ -1561,6 +1582,7 @@
 
   const watchers = {
     registrations: () => {
+      const generation = state.authGeneration;
       if (state.unsubRegs) {
         state.unsubRegs();
       }
@@ -1569,6 +1591,7 @@
         .collection(CONFIG.COLLECTIONS.REGISTRATIONS)
         .onSnapshot(
           snap => {
+            if (generation !== state.authGeneration) return;
             state.allRegs = [];
 
             snap.forEach(d => {
@@ -1581,6 +1604,7 @@
             filters.apply();
           },
           err => {
+            if (generation !== state.authGeneration) return;
             console.error(err);
             utils.setMsg(
               "Не вдалося завантажити заявки.",
@@ -1590,15 +1614,29 @@
         );
     },
 
-    deleted: () => {
-      if (state.unsubDeleted) {
-        state.unsubDeleted();
-      }
+    stopDeleted: () => {
+      state.deletedGeneration++;
+      state.unsubDeleted?.();
+      state.unsubDeleted = null;
+      state.allDeleted = [];
+      state.deletedStatus = "idle";
+    },
 
+    syncDeleted: () => {
+      if (!state.accessReady || els.statusFilter?.value !== "deleted") {
+        if (state.unsubDeleted || state.deletedStatus !== "idle") watchers.stopDeleted();
+        return;
+      }
+      if (state.unsubDeleted) return;
+
+      const generation = ++state.deletedGeneration;
+      state.deletedStatus = "loading";
       state.unsubDeleted = db
         .collection(CONFIG.COLLECTIONS.REGISTRATIONS_DELETED)
         .onSnapshot(
           snap => {
+            if (generation !== state.deletedGeneration) return;
+            state.deletedStatus = "ready";
             state.allDeleted = [];
 
             snap.forEach(d => {
@@ -1612,11 +1650,11 @@
             filters.apply();
           },
           err => {
+            if (generation !== state.deletedGeneration) return;
             console.error(err);
-            utils.setMsg(
-              "Не вдалося завантажити видалені заявки.",
-              false
-            );
+            watchers.stopDeleted();
+            state.deletedStatus = "error";
+            filters.apply();
           }
         );
     }
@@ -1629,7 +1667,10 @@
   function bindEvents() {
     els.statusFilter?.addEventListener(
       "change",
-      filters.apply
+      () => {
+        watchers.syncDeleted();
+        filters.apply();
+      }
     );
 
     els.qInput?.addEventListener(
@@ -1644,6 +1685,15 @@
 
   function initAuth() {
     auth.onAuthStateChanged(async user => {
+      const generation = ++state.authGeneration;
+      state.accessReady = false;
+      state.isAdminByRole = false;
+      state.isAdminByRules = false;
+      state.unsubRegs?.();
+      state.unsubRegs = null;
+      state.allRegs = [];
+      watchers.stopDeleted();
+      if (els.list) els.list.textContent = "";
       state.currentUser = user || null;
       utils.setMsg("");
 
@@ -1661,6 +1711,7 @@
           .doc(user.uid)
           .get();
 
+        if (generation !== state.authGeneration) return;
         const role = (uSnap.data() || {}).role || "";
 
         state.isAdminByRole = role === "admin";
@@ -1687,10 +1738,14 @@
 
         await firestore.loadCompetitionsMap();
 
+        if (generation !== state.authGeneration) return;
+        state.accessReady = true;
         watchers.registrations();
-        watchers.deleted();
+        watchers.syncDeleted();
+        if (els.statusFilter?.value === "deleted") filters.apply();
 
       } catch (e) {
+        if (generation !== state.authGeneration) return;
         console.error(e);
 
         utils.setMsg(

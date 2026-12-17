@@ -1963,45 +1963,7 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
 }
 .winter-hero .hero-tags { display: none; }
 
-/* Seasonal overlay is limited to the home page's mobile navigation. */
-@media (max-width: 860px) {
-  html.sc-holiday .home-page #nav {
-    border: 1.5px solid #ffcb66;
-    box-shadow: 0 0 13px #ef9d37a8, inset 0 0 10px #f1ab4266, 0 15px 30px #0206169e;
-    background:
-      linear-gradient(180deg, rgba(4,11,21,.07), rgba(4,10,25,.22) 46%, rgba(4,11,25,.09)),
-      url("/assets/winter/menu-shore.webp") center / cover no-repeat,
-      #142139;
-    padding-top: 16px;
-    padding-bottom: 44px;
-  }
-  html.sc-holiday .home-page #nav .nav__link {
-    position: relative;
-    background: linear-gradient(170deg,#0b1323f4,#192336f3);
-    border-color: #aab9c283;
-    color: #fbf8f0;
-  }
-  html.sc-holiday .home-page #nav .nav__link::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    left: 5%;
-    right: 5%;
-    top: -1px;
-    height: 9px;
-    border-radius: inherit;
-    background: url("/assets/winter/card-rim.svg") center top / 100% 100% no-repeat;
-    opacity: .9;
-  }
-  html.sc-holiday .home-page #nav .nav__link:hover,
-  html.sc-holiday .home-page #nav .nav__link--active {
-    border-color: #ecc477;
-    color: #ffe6a9;
-  }
-  html.sc-holiday .home-page #nav .nav__link:focus-visible {
-    outline-color: #ffd57d;
-  }
-}
+
   </style>
 <style>
 .sc-holiday-pending #scHomeHero { visibility: hidden; }
@@ -2102,7 +2064,7 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   };
 })();
 </script>
-<link rel="stylesheet" href="/assets/css/holiday-header.css?v=6">
+<link rel="stylesheet" href="/assets/css/holiday-header.css?v=7">
 <link rel="stylesheet" href="/assets/css/holiday-shake.css?v=10">
 </head>
 
@@ -2120,7 +2082,7 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
       <span class="logo__text">STOLAR CARP</span>
     </a>
 
-    <nav class="nav" id="nav">
+    <nav class="nav" id="nav" data-seasonal-menu>
 
       <a href="/index.html" class="nav__link">
         Головна

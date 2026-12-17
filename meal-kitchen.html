@@ -256,6 +256,12 @@
 
       const $ = id => document.getElementById(id);
       let lastRows = [];
+      let stopOrders = null;
+      let connecting = false;
+      let listenerGeneration = 0;
+      let hasSnapshot = false;
+      let confirmedByServer = false;
+      let lastChanged = null;
 
       function esc(s){
         return String(s ?? "").replace(/[&<>"']/g, m => ({
@@ -352,32 +358,27 @@
         return { db: window.scDb };
       }
 
-      async function loadOrders(){
+      async function ordersQuery(){
         const competitionId = getParam("competitionId") || getParam("compId");
         const stageId = getParam("stageId") || getParam("stage");
-
         if (!competitionId || !stageId) {
           throw new Error("Нема competitionId або stageId в адресі");
         }
-
         const { db } = await waitReady();
-
-        const snap = await db.collection("mealOrders")
+        return db.collection("mealOrders")
           .where("competitionId", "==", competitionId)
-          .where("stageId", "==", stageId)
-          .get();
+          .where("stageId", "==", stageId);
+      }
 
+      function rowsFromSnapshot(snap){
         const rows = [];
-
         snap.forEach(doc => {
           const d = doc.data() || {};
-          if (!ORDER_STATUSES.includes(String(d.status || ""))) return;
-          if (totalOrder(d) <= 0) return;
-          rows.push(d);
+          if (ORDER_STATUSES.includes(String(d.status || "")) && totalOrder(d) > 0) {
+            rows.push(d);
+          }
         });
-
-        rows.sort(sortOrders);
-        return rows;
+        return rows.sort(sortOrders);
       }
 
       function renderSummary(rows){
@@ -546,29 +547,71 @@
         }
       }
 
-      async function refresh(){
+      function showOrdersStatus(){
+        const status = $("status");
+        if (!hasSnapshot) {
+          status.textContent = "Завантаження…";
+          return;
+        }
+        if (!confirmedByServer) {
+          status.textContent = `Заявок у кеші: ${lastRows.length}. Чекаю підтвердження від сервера…`;
+          return;
+        }
+        status.textContent = `✅ Заявок: ${lastRows.length}. Оновлено: ${lastChanged}.`;
+      }
+
+      function disconnectOrders(){
+        listenerGeneration++;
+        stopOrders?.();
+        stopOrders = null;
+        connecting = false;
+        hasSnapshot = false;
+        confirmedByServer = false;
+      }
+
+      async function connectOrders(){
+        if (stopOrders || connecting) {
+          showOrdersStatus();
+          return;
+        }
+        const generation = ++listenerGeneration;
+        connecting = true;
+        showOrdersStatus();
+
+        function failed(error){
+          if (generation !== listenerGeneration) return;
+          disconnectOrders();
+          console.error(error);
+          $("status").textContent = "❌ " + (error.message || error) + ". Натисніть «Оновити», щоб повторити.";
+        }
+
         try {
-          $("status").textContent = "Завантаження…";
-
-          lastRows = await loadOrders();
-          renderAll(lastRows);
-
-          const now = new Date().toLocaleTimeString("uk-UA", {
-            hour:"2-digit",
-            minute:"2-digit",
-            second:"2-digit"
-          });
-
-          $("status").textContent = `✅ Заявок: ${lastRows.length}. Оновлено: ${now}`;
-        } catch(e) {
-          console.error(e);
-          $("status").textContent = "❌ " + (e.message || e);
+          const query = await ordersQuery();
+          if (generation !== listenerGeneration) return;
+          stopOrders = query.onSnapshot({ includeMetadataChanges: true }, snap => {
+            if (generation !== listenerGeneration) return;
+            const wasConfirmed = confirmedByServer;
+            confirmedByServer = !snap.metadata.fromCache;
+            const dataChanged = !hasSnapshot || snap.docChanges().length > 0;
+            if (dataChanged) {
+              hasSnapshot = true;
+              lastRows = rowsFromSnapshot(snap);
+              lastChanged = new Date().toLocaleTimeString("uk-UA", {
+                hour:"2-digit", minute:"2-digit", second:"2-digit"
+              });
+              renderAll(lastRows);
+            }
+            if (dataChanged || wasConfirmed !== confirmedByServer) showOrdersStatus();
+          }, failed);
+          connecting = false;
+        } catch(error) {
+          failed(error);
         }
       }
 
       loadPrices();
 
-      $("btnRefresh").onclick = refresh;
+      $("btnRefresh").onclick = connectOrders;
       $("btnCopy").onclick = copyText;
       $("btnShare").onclick = shareText;
       $("btnSavePrices").onclick = savePrices;
@@ -577,9 +620,11 @@
       $("priceDinner").oninput = () => renderAll(lastRows);
       $("priceBreakfast").oninput = () => renderAll(lastRows);
 
-      refresh();
-
-      setInterval(refresh, 30000);
+      window.addEventListener("pagehide", disconnectOrders);
+      window.addEventListener("pageshow", event => {
+        if (event.persisted) connectOrders();
+      });
+      connectOrders();
     })();
   </script>
 </body>

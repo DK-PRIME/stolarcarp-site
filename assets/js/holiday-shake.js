@@ -11,17 +11,23 @@
   const needsPermission = typeof motion.requestPermission === "function";
   const greetingMs = 5000;
   const consecutiveMs = 1900;
-  const maxGap = 475;
+  const maxGap = 600;
+  const accelerationThreshold = 3.15;
+  const gravityTimeConstant = 240;
+  const mobile = navigator.maxTouchPoints > 0 || navigator.userAgentData?.mobile === true ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
   let access = needsPermission ? "prompt" : "granted";
   let listening = false;
   let shownUntil = 0;
   let cooldownUntil = 0;
   let hideTimer;
-  let previousGravity, previousPulse, previousAt, firstAt, count;
+  let gravityBaseline, gravityAt, lastLinearAt, previousPulse, previousAt, firstAt, count;
   reset();
 
   function reset() {
-    previousGravity = previousPulse = null;
+    gravityBaseline = previousPulse = null;
+    gravityAt = 0;
+    lastLinearAt = -Infinity;
     firstAt = previousAt = 0;
     count = 0;
   }
@@ -50,14 +56,27 @@
     if (!active()) return;
     const now = performance.now();
     const gravity = vector(event.accelerationIncludingGravity);
-    const delta = gravity && previousGravity ? gravity.map((v, i) => v - previousGravity[i]) : null;
-    previousGravity = gravity;
+    let compensated = null;
+    if (gravity) {
+      const elapsed = now - gravityAt;
+      if (!gravityBaseline || elapsed > 300) gravityBaseline = [...gravity];
+      else {
+        // Estimate gravity from a time window, not the delta between two sensor samples.
+        // Fast Android/WebView sampling can make consecutive differences very small.
+        const blend = 1 - Math.exp(-elapsed / gravityTimeConstant);
+        compensated = gravity.map((v, i) => {
+          gravityBaseline[i] += (v - gravityBaseline[i]) * blend;
+          return v - gravityBaseline[i];
+        });
+      }
+      gravityAt = now;
+    }
     if (shownUntil || now < cooldownUntil) return;
     const linear = vector(event.acceleration);
-    const useLinear = linear && Math.hypot(...linear) >= 5.3;
-    const value = useLinear ? linear : delta;
+    if (linear && Math.hypot(...linear) > .25) lastLinearAt = now;
+    const value = linear && now - lastLinearAt < 700 ? linear : compensated;
     const strength = value ? Math.hypot(...value) : 0;
-    if (strength < (useLinear ? 5.3 : 4.0)) return;
+    if (strength < accelerationThreshold) return;
 
     const direction = value.map(v => v / strength);
     if (!count || now - previousAt > maxGap) {
@@ -68,17 +87,17 @@
     }
     if (now - previousAt < 85) return;
     const reversal = previousPulse.reduce((sum, v, i) => sum + v * direction[i], 0);
-    if (reversal > -.25) return;
+    if (reversal > -.15) return;
     previousPulse = direction;
     previousAt = now;
     count++;
-    if (count >= 6 && now - firstAt >= consecutiveMs) {
+    if (count >= 4 && now - firstAt >= consecutiveMs) {
       reset();
       show(now);
     }
   }
   function sync() {
-    const eligible = active() && (touch.matches || needsPermission);
+    const eligible = active() && (touch.matches || mobile || needsPermission);
     permissionButton.hidden = !eligible || access !== "prompt";
     const next = eligible && access === "granted";
     if (listening !== next) {

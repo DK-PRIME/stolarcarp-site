@@ -93,3 +93,103 @@ html body header.header .header__row .logo .logo__text {
     font-size: clamp(.73rem, 3.25vw, 1rem);
   }
 }
+
+/* Match the Rules page geometry on the mobile public navigation. */
+@media (max-width: 860px) {
+  html body header.header.header--aligned {
+    box-sizing: border-box;
+    border-bottom-width: 1px;
+    --sc-aligned-height: 82px;
+    --sc-aligned-mid: 50%;
+    --sc-aligned-action: 44px;
+    --sc-aligned-gap: 8px;
+    --sc-aligned-first: calc(44px + var(--sc-aligned-gap));
+    --sc-aligned-second: calc(var(--sc-aligned-first) + var(--sc-aligned-action) + var(--sc-aligned-gap));
+  }
+  html:is(.sc-holiday,.sc-winter-header) body header.header.header--aligned {
+    border-bottom-width: 2px;
+    --sc-aligned-height: 72px;
+    --sc-aligned-mid: calc(50% + 1.5px);
+    --sc-aligned-action: clamp(44px, 7.8vw, 64px);
+  }
+  html body header.header.header--aligned .header__row {
+    position: relative;
+    box-sizing: border-box;
+    width: calc(100% - 8%);
+    max-width: none;
+    min-height: var(--sc-aligned-height);
+    height: var(--sc-aligned-height);
+    margin-inline: auto;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0;
+  }
+  html:is(.sc-holiday,.sc-winter-header) body header.header.header--aligned .header__row {
+    padding-top: 3px;
+  }
+  html body header.header.header--aligned .header__row .logo {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    gap: 10px;
+  }
+  html:is(.sc-holiday,.sc-winter-header) body header.header.header--aligned .header__row .logo {
+    gap: 7px;
+  }
+  html body header.header.header--aligned .header__row .logo__mark {
+    box-sizing: border-box;
+    width: 42px;
+    min-width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    border-radius: 12px;
+    font-size: 15px;
+    padding: 0;
+  }
+  html body header.header.header--aligned .header__row #burger {
+    margin: 0 0 0 auto;
+    box-sizing: border-box;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    flex: 0 0 44px;
+  }
+  html body header.header.header--aligned .header__row :is(#headerLoginBtn,#headerLogoutBtn,.cabinet-header-actions):not([hidden]) {
+    position: absolute;
+    top: var(--sc-aligned-mid);
+    translate: 0 -50%;
+    margin: 0;
+  }
+  html body header.header.header--aligned .header__row :is(#headerLogoutBtn,.cabinet-header-actions,#headerLoginBtn:not([href*="cabinet"])):not([hidden]) {
+    right: var(--sc-aligned-first);
+  }
+  html body header.header.header--aligned .header__row #headerLoginBtn[href*="cabinet"]:not([hidden]) {
+    right: var(--sc-aligned-second);
+  }
+  html body header.header.header--aligned .cabinet-header-actions {
+    gap: var(--sc-aligned-gap);
+  }
+  html body header.header.header--aligned :is(#headerLoginBtn[href*="cabinet"],#headerLogoutBtn,.cabinet-header-home,#cabinetHeaderLogout) {
+    box-sizing: border-box;
+    width: var(--sc-aligned-action);
+    min-width: var(--sc-aligned-action);
+    height: var(--sc-aligned-action);
+    min-height: var(--sc-aligned-action);
+    flex: 0 0 var(--sc-aligned-action);
+    padding: 0;
+  }
+}
+@media (max-width: 360px) {
+  html body header.header.header--aligned {
+    --sc-aligned-gap: 5px;
+  }
+  html body header.header.header--aligned .header__row .logo .logo__text {
+    font-size: clamp(.73rem, 3.25vw, .92rem);
+  }
+}

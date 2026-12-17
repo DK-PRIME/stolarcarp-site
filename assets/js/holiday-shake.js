@@ -10,7 +10,7 @@
   const touch = matchMedia("(any-pointer: coarse)");
   const needsPermission = typeof motion.requestPermission === "function";
   const greetingMs = 5000;
-  const consecutiveMs = 1900;
+  const consecutiveMs = 1000;
   const maxGap = 600;
   const accelerationThreshold = 3.15;
   const gravityTimeConstant = 240;

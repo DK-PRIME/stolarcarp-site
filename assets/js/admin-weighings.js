@@ -3922,6 +3922,29 @@
       (archive.cleanupReady == null && stage.archivedTo === archivePath));
   }
 
+  async function readOneOffArchiveWeighings(compId, stageKey) {
+    const pageSize = 250;
+    const maxRecords = 6000;
+    const query = db.collection("weighings").where("compId", "==", compId)
+      .where("stageId", "==", stageKey)
+      .orderBy(fb.firestore.FieldPath.documentId());
+    const docs = [];
+    let cursor = null;
+    while (true) {
+      // Use one extra record at the bound to distinguish a complete result
+      // from an oversized event. Never publish a knowingly partial summary.
+      const limit = Math.min(pageSize, maxRecords + 1 - docs.length);
+      const page = await (cursor ? query.startAfter(cursor) : query)
+        .limit(limit).get({ source: "server" });
+      docs.push(...page.docs);
+      if (docs.length > maxRecords) {
+        throw new Error("Забагато зважувань для безпечного підсумку. LIVE не змінено.");
+      }
+      if (page.docs.length < limit) return docs;
+      cursor = page.docs[page.docs.length - 1];
+    }
+  }
+
   async function closeAndAdvanceStage({ compId, stageKey, stageDocId, seasonYear, isSeason }) {
     const appRef = db.collection("settings").doc("app");
     const compRef = db.collection("competitions").doc(compId);
@@ -3936,6 +3959,7 @@
     let deletedWeighings = 0;
     let deletedTeams = 0;
     let oneoffWeights = [];
+    let oneoffRevision = null;
     if (isSeason) {
       const [weighings, teams] = await Promise.all([
         db.collection("weighings").where("compId", "==", compId)
@@ -3949,10 +3973,13 @@
         throw new Error("Забагато записів для однієї безпечної транзакції. LIVE не змінено.");
       }
     } else {
-      // Only ONCE at finish; viewer refreshes use the saved compact summary.
-      const snap = await db.collection("weighings").where("compId", "==", compId)
-        .where("stageId", "==", stageKey).limit(500).get({ source: "server" });
-      if (snap.size < 500) oneoffWeights = snap.docs;
+      // Only once at finish; viewers use the saved compact summary.
+      const preparedStage = await stageRef.get({ source: "server" });
+      if (!preparedStage.exists || preparedStage.data()?.archived === true) {
+        throw new Error("Етап не активний або вже в архіві. LIVE не змінено.");
+      }
+      oneoffRevision = archiveRevision(preparedStage.data());
+      oneoffWeights = await readOneOffArchiveWeighings(compId, stageKey);
     }
 
     const activated = await db.runTransaction(async tx => {
@@ -3966,6 +3993,10 @@
           norm(app.activeCompetitionId) !== compId || norm(app.activeStageId) !== stageKey ||
           app.liveClosed === true) {
         throw new Error("Активний етап уже змінився. LIVE не змінено.");
+      }
+      if (!isSeason && (stageData.archived === true || stageData.archivePending === true ||
+          archiveRevision(stageData) !== oneoffRevision)) {
+        throw new Error("Зважування змінилися під час підготовки архіву. Повтори закриття LIVE.");
       }
       if (isSeason && !archiveReady(archive.data() || {}, stageData, archiveRef.path)) {
         throw new Error("Архів і рейтинг не підтверджені. LIVE не змінено.");

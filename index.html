@@ -2027,7 +2027,9 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   let view = null;
   let timer;
   let image;
+  let snowLayer;
   let mounted = false;
+  let appearanceGeneration = 0;
   const started = Date.now();
   function read() {
     try {
@@ -2044,24 +2046,36 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
     if (!title || !snow) return;
     mounted = true;
     hero.classList.add("winter-hero");
-    hero.prepend(snow.content.cloneNode(true));
-    image.decode().then(() => {
-      title.append(image);
+    snowLayer = snow.content.firstElementChild?.cloneNode(true);
+    if (snowLayer) hero.prepend(snowLayer);
+    const painting = appearanceGeneration;
+    const art = image;
+    art.decode().then(() => {
+      if (view !== true || painting !== appearanceGeneration) return;
+      title.append(art);
       hero.classList.add("winter-art-ready");
     }).catch(() => {});
   }
-  function present(enabled) {
-    if (view !== null) return;
+  function present(enabled, fromServer = false) {
+    if (view === enabled || (view !== null && !fromServer)) return;
     view = enabled;
+    appearanceGeneration++;
     clearTimeout(timer);
+    root.classList.toggle("sc-holiday", enabled);
     if (enabled) {
-      root.classList.add("sc-holiday");
       image = new Image();
       image.alt = "";
       image.className = "winter-logo-art";
       image.decoding = "async";
       image.src = "/assets/winter/home-title.svg";
       mount();
+    } else {
+      const hero = document.getElementById("scHomeHero");
+      hero?.classList.remove("winter-hero", "winter-art-ready");
+      snowLayer?.remove();
+      image?.remove();
+      snowLayer = image = null;
+      mounted = false;
     }
     root.classList.remove("sc-holiday-pending");
   }
@@ -2074,13 +2088,15 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   }
   window.scHomeAppearanceBoot = {
     mount,
-    server(enabled) {
-      // Do not overwrite a newer mode confirmed by the admin in another tab.
+    server(enabled, requestedAt) {
+      // A newer confirmed choice in this browser wins over an older in-flight read.
       const existing = read();
-      if (!existing || existing.at <= started) {
-        try { localStorage.setItem(key, JSON.stringify({enabled, at: Date.now()})); } catch (_) {}
+      if (existing && existing.at > requestedAt) {
+        present(existing.enabled, true);
+        return;
       }
-      present(existing?.at > started ? existing.enabled : enabled);
+      try { localStorage.setItem(key, JSON.stringify({enabled, at: Date.now()})); } catch (_) {}
+      present(enabled, true);
     },
     unavailable() { present(false); }
   };
@@ -3520,6 +3536,6 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
 </script>
 
   <script defer src="/assets/js/visit-tracker.js"></script>
-<script defer src="/assets/js/home-holiday.js?v=20261217-2"></script>
+<script defer src="/assets/js/home-holiday.js?v=20261217-3"></script>
 </body>
 </html>

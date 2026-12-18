@@ -92,6 +92,7 @@
 
   const els = {
     stageSelect: document.getElementById("stageSelect"),
+    activeStageLabel: document.getElementById("drawActiveStage"),
     qInput: document.getElementById("q"),
     msg: document.getElementById("msg"),
     drawRows: document.getElementById("drawRows"),
@@ -1000,143 +1001,79 @@
     async loadStagesToSelect() {
       if (!els.stageSelect) return;
 
-      const keep =
-        els.stageSelect.value ||
-        utils.loadStageFromLS();
-
       els.stageSelect.innerHTML =
         `<option value="">Завантаження…</option>`;
 
+      if (els.activeStageLabel) els.activeStageLabel.textContent = "Завантаження…";
       state.stageNameByKey.clear();
       state.stageMetaByKey.clear();
 
-      const items = [];
+      const empty = () => {
+        els.stageSelect.innerHTML = '<option value=""></option>';
+        if (els.activeStageLabel) els.activeStageLabel.textContent = "Немає активного етапу";
+        return false;
+      };
+      const options = { source: "server" };
+      const settings = (await db.collection(CONFIG.COLLECTIONS.SETTINGS)
+        .doc("app").get(options)).data() || {};
+      if (settings.liveClosed === true) return empty();
 
-      const snap = await db
-        .collection(CONFIG.COLLECTIONS.COMPETITIONS)
-        .get();
+      const compId = utils.norm(settings.activeCompetitionId ||
+        settings.activeCompetition || settings.competitionId);
+      if (!compId) return empty();
 
-      snap.forEach(docSnap => {
-        const competition = docSnap.data() || {};
+      const compSnap = await db.collection(CONFIG.COLLECTIONS.COMPETITIONS)
+        .doc(compId).get(options);
+      if (!compSnap.exists) return empty();
+      const competition = compSnap.data() || {};
+      const events = Array.isArray(competition.events) ? competition.events : [];
+      const explicit = utils.norm(settings.activeStageResultsId || settings.activeKey);
+      const prefix = compId + "__";
+      if (explicit && !explicit.startsWith(prefix)) return empty();
+      const stageKey = utils.norm(settings.activeStageId || settings.stageId ||
+        (explicit ? explicit.slice(prefix.length) : "") || (events.length ? "stage-1" : "main"));
+      const index = events.findIndex((event, i) => eventKey(event, i) === stageKey);
+      if ((events.length && index < 0) || (!events.length && stageKey !== "main")) return empty();
 
-        const compId = docSnap.id;
+      const event = index < 0 ? null : events[index];
+      const year = utils.yearFrom(event?.year || event?.seasonYear ||
+        competition.year || competition.seasonYear || compId);
+      const resultId = stageResultsDocId(compId, stageKey);
+      if (explicit && explicit !== resultId) return empty();
+      const [stageSnap, archiveSnap] = await Promise.all([
+        db.collection(CONFIG.COLLECTIONS.STAGE_RESULTS).doc(resultId).get(options),
+        year ? db.collection("seasonResults").doc(String(year))
+          .collection("stages").doc(resultId).get(options) : Promise.resolve(null)
+      ]);
+      const stage = stageSnap.data() || {};
+      if (stage.archived === true || stage.isArchived === true ||
+          stage.archivePending === true || archiveSnap?.exists) return empty();
 
-        const brand =
-          competition.brand || "STOLAR CARP";
-
-        const year = utils.yearFrom(
-          competition.year ||
-          competition.seasonYear ||
-          compId
-        );
-
-        const compTitle =
-          competition.name ||
-          competition.title ||
-          (year ? `Season ${year}` : compId);
-
-        const lakeId = utils.norm(
-          competition.lakeId ||
-          competition.waterbodyId ||
-          competition.waterId ||
-          competition.lake?.id ||
-          ""
-        );
-
-        const events = Array.isArray(
-          competition.events
-        )
-          ? competition.events
-          : [];
-
-        function addStage(event, index, fallback = false) {
-          const key = fallback
-            ? "main"
-            : eventKey(event, index);
-
-          const title = fallback
-            ? ""
-            : eventTitle(event, index);
-
-          const label = fallback
-            ? `${brand} · ${compTitle}`
-            : `${brand} · ${compTitle} — ${title}`;
-
-          const value = `${compId}||${key}`;
-
-          const entryType = resolveCompetitionEntryType(
-            competition,
-            event,
-            key
-          );
-
-          const format = normalizeFormat(
-            event?.format ||
-            event?.engine?.baseFormat ||
-            competition.format ||
-            competition.engine?.baseFormat ||
-            "classic"
-          );
-
-          const stageYear = utils.yearFrom(
-            event?.year ||
-            event?.seasonYear ||
-            year
-          );
-
-          const stageLakeId = utils.norm(
-            event?.lakeId ||
-            event?.waterbodyId ||
-            event?.waterId ||
-            lakeId
-          );
-
-          items.push({ value, label });
-
-          state.stageNameByKey.set(value, label);
-
-          state.stageMetaByKey.set(value, {
-            compId,
-            stageKey: key,
-            entryType,
-            format,
-            isFinal: isFinalEvent(event, key),
-            year: stageYear,
-            lakeId: stageLakeId
-          });
-        }
-
-        if (events.length) {
-          events.forEach((event, index) => {
-            addStage(event, index);
-          });
-
-        } else {
-          addStage(null, 0, true);
-        }
+      const title = competition.name || competition.title ||
+        (year ? `Season ${year}` : compId);
+      const eventLabel = event ? eventTitle(event, index) : "";
+      const label = `${competition.brand || "STOLAR CARP"} · ${title}` +
+        (eventLabel ? ` — ${eventLabel}` : "");
+      const value = `${compId}||${stageKey}`;
+      const lakeId = utils.norm(
+        event?.lakeId || event?.waterbodyId || event?.waterId ||
+        competition.lakeId || competition.waterbodyId ||
+        competition.waterId || competition.lake?.id || ""
+      );
+      state.stageNameByKey.set(value, label);
+      state.stageMetaByKey.set(value, {
+        compId, stageKey,
+        entryType: resolveCompetitionEntryType(competition, event, stageKey),
+        format: normalizeFormat(event?.format || event?.engine?.baseFormat ||
+          competition.format || competition.engine?.baseFormat || "classic"),
+        isFinal: isFinalEvent(event, stageKey),
+        year, lakeId
       });
 
-      items.sort((a, b) =>
-        a.label.localeCompare(b.label, "uk")
-      );
-
-      els.stageSelect.innerHTML =
-        `<option value="">— Оберіть —</option>` +
-        items.map(item => `
-          <option value="${utils.esc(item.value)}">
-            ${utils.esc(item.label)}
-          </option>
-        `).join("");
-
-      if (keep) {
-        const found = Array.from(
-          els.stageSelect.options
-        ).some(option => option.value === keep);
-
-        if (found) {
-          els.stageSelect.value = keep;
-        }
-      }
+      els.stageSelect.innerHTML = `<option value="${utils.esc(value)}">${utils.esc(label)}</option>`;
+      els.stageSelect.value = value;
+      if (els.activeStageLabel) els.activeStageLabel.textContent = label;
+      return true;
     },
 
     // ===================================================
@@ -1236,6 +1173,20 @@
     // ===================================================
 
     async loadAllConfirmed() {
+      const { compId, stageKey } = utils.parseStageValue(utils.currentStageValue());
+      if (!compId) { state.regsAllConfirmed = []; return; }
+
+      const aliases = ["competitionId", "compId", "competition", "seasonId", "season", "eventCompetitionId"];
+      const scopedDocs = async (path) => {
+        const ref = db.collection(path);
+        const snapshots = await Promise.all(aliases.map(field => ref.where(field, "==", compId).get()));
+        const byKey = new Map();
+        for (const snapshot of snapshots) snapshot.forEach(doc => byKey.set(doc.id, doc));
+        return [...byKey.values()];
+      };
+      const inStage = (raw) => utils.norm(utils.getCompIdFromReg(raw)) === compId &&
+        utils.getStageIdFromReg(raw) === stageKey;
+
       utils.setMsg(
         "Завантаження підтверджених заявок…"
       );
@@ -1244,16 +1195,17 @@
 
       const existingRegistrationIds = new Set();
 
-      const regSnap = await db
-        .collection(CONFIG.COLLECTIONS.REGISTRATIONS)
-        .get();
+      const [regSnap, pubSnap] = await Promise.all([
+        scopedDocs(CONFIG.COLLECTIONS.REGISTRATIONS),
+        scopedDocs(CONFIG.COLLECTIONS.PUBLIC_PARTICIPANTS)
+      ]);
 
       regSnap.forEach(docSnap => {
         const raw = docSnap.data() || {};
 
         existingRegistrationIds.add(docSnap.id);
 
-        if (utils.lower(raw.status) !== "confirmed") {
+        if (!inStage(raw) || utils.lower(raw.status) !== "confirmed") {
           return;
         }
 
@@ -1267,15 +1219,26 @@
         );
       });
 
-      const pubSnap = await db
-        .collection(
-          CONFIG.COLLECTIONS.PUBLIC_PARTICIPANTS
-        )
-        .get();
+      // A legacy public row must never revive a cancelled or moved private registration.
+      const orphanPublic = pubSnap.filter(docSnap => !existingRegistrationIds.has(docSnap.id) &&
+        inStage(docSnap.data() || {}) && utils.lower(docSnap.data()?.status) === "confirmed");
+      const privateMatches = await Promise.all(orphanPublic.map(async docSnap => {
+        const match = await this.regRef(docSnap.id).get();
+        return [docSnap.id, match];
+      }));
+      for (const [id, match] of privateMatches) {
+        if (!match.exists) continue;
+        existingRegistrationIds.add(id);
+        const raw = match.data() || {};
+        if (inStage(raw) && utils.lower(raw.status) === "confirmed") {
+          byId.set(id, this.normalizeReg(id, raw, "registrations"));
+        }
+      }
 
       pubSnap.forEach(docSnap => {
         const raw = docSnap.data() || {};
 
+        if (!inStage(raw)) return;
         const privateExists =
           existingRegistrationIds.has(docSnap.id);
 
@@ -2693,6 +2656,7 @@
           false
         );
 
+        if (els.activeStageLabel) els.activeStageLabel.textContent = "";
         if (els.stageSelect) {
           els.stageSelect.innerHTML = `
             <option value="">
@@ -2726,21 +2690,14 @@
           return;
         }
 
-        await firestore.loadStagesToSelect();
-
-        await firestore.loadAllConfirmed();
-
-        const saved = utils.loadStageFromLS();
-
-        if (saved && els.stageSelect) {
-          const found = Array.from(
-            els.stageSelect.options
-          ).some(option => option.value === saved);
-
-          if (found) {
-            els.stageSelect.value = saved;
-          }
+        const hasActiveStage = await firestore.loadStagesToSelect();
+        if (!hasActiveStage) {
+          state.regsAllConfirmed = [];
+          filters.apply();
+          utils.setMsg("Немає активного етапу.");
+          return;
         }
+        await firestore.loadAllConfirmed();
 
         if (els.stageSelect?.value) {
           await loadSectorMapForCurrentStage();

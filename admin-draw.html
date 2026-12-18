@@ -182,7 +182,8 @@
 
       <div class="field">
         <div class="muted">Змагання / етап</div>
-        <select id="stageSelect"></select>
+        <span id="drawActiveStage" aria-live="polite"></span>
+        <select id="stageSelect" hidden aria-hidden="true"></select>
       </div>
 
       <div class="field">
@@ -217,7 +218,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <script src="assets/js/firebase-init.js"></script>
-<script src="assets/js/draw_admin.js"></script>
+<script src="assets/js/draw_admin.js?v=active-stage2"></script>
 
 </body>
 </html>

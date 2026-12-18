@@ -354,7 +354,7 @@ html body header.header.header--aligned .header__row .logo .logo__mark {
 
 /* Shared seasonal treatment for the public and admin mobile menus. */
 @media (max-width: 860px) {
-  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) #nav[data-seasonal-menu] {
+  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) body header.header.header--aligned #nav {
     border: 1.5px solid #ffcb66;
     box-shadow: 0 0 13px #ef9d37a8, inset 0 0 10px #f1ab4266, 0 15px 30px #0206169e;
     background:
@@ -364,13 +364,13 @@ html body header.header.header--aligned .header__row .logo .logo__mark {
     padding-top: 16px;
     padding-bottom: 44px;
   }
-  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) #nav[data-seasonal-menu] .nav__link {
+  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) body header.header.header--aligned #nav .nav__link {
     position: relative;
     background: linear-gradient(170deg,#0b1323f4,#192336f3);
     border-color: #aab9c283;
     color: #fbf8f0;
   }
-  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) #nav[data-seasonal-menu] .nav__link::before {
+  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) body header.header.header--aligned #nav .nav__link::before {
     content: "";
     pointer-events: none;
     position: absolute;
@@ -382,12 +382,12 @@ html body header.header.header--aligned .header__row .logo .logo__mark {
     background: url("/assets/winter/card-rim.svg") center top / 100% 100% no-repeat;
     opacity: .9;
   }
-  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) #nav[data-seasonal-menu] .nav__link:hover,
-  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) #nav[data-seasonal-menu] .nav__link--active {
+  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) body header.header.header--aligned #nav .nav__link:hover,
+  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) body header.header.header--aligned #nav .nav__link--active {
     border-color: #ecc477;
     color: #ffe6a9;
   }
-  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) #nav[data-seasonal-menu] .nav__link:focus-visible {
+  html:is(.sc-holiday,.sc-winter-header):not(.sc-easter) body header.header.header--aligned #nav .nav__link:focus-visible {
     outline-color: #ffd57d;
   }
 }

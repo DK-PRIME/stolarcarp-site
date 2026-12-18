@@ -60,6 +60,32 @@
 
   let tableLoadId = 0;
   let operationBusy = false;
+  let renderedTable = null;
+  let rowSavesInFlight = 0;
+  const dirtyWeighingRows = new Set();
+
+  function canReplaceWeighingTable() {
+    if (rowSavesInFlight || operationBusy) {
+      if (renderedTable && wSelect) wSelect.value = renderedTable.wKey;
+      setMsg("Зачекай, поки завершиться поточна дія.", false);
+      return false;
+    }
+    if (dirtyWeighingRows.size &&
+        !confirm("Є незбережені ваги. Перейти далі без збереження?")) {
+      if (renderedTable && wSelect) wSelect.value = renderedTable.wKey;
+      return false;
+    }
+    return true;
+  }
+
+  function clearWeighingTable() {
+    ++tableLoadId;
+    renderedTable = null;
+    dirtyWeighingRows.clear();
+    currentTeams = [];
+    if (zonesWrap) zonesWrap.innerHTML = "";
+    if (archiveSection) archiveSection.style.display = "none";
+  }
 
   // =====================================================
   // HELPERS
@@ -2490,15 +2516,17 @@
   // LOAD TABLES
   // =====================================================
 
-  async function loadTables() {
+  async function loadTables({ syncSolo = false } = {}) {
     if (!stageSelect || !wSelect) return;
 
-    const requestId = ++tableLoadId;
-
-    const { compId, stageKey } =
-      parseStageValue(stageSelect.value);
-
+    if (!canReplaceWeighingTable()) return;
+    clearWeighingTable();
+    const requestId = tableLoadId;
+    const stageValue = stageSelect.value;
+    const { compId, stageKey } = parseStageValue(stageValue);
     const wKey = wSelect.value;
+    const isCurrent = () => requestId === tableLoadId &&
+      stageSelect.value === stageValue && wSelect.value === wKey;
 
     if (!compId || !stageKey) {
       setMsg(
@@ -2535,7 +2563,7 @@
           stageKey
         );
 
-      if (requestId !== tableLoadId) return;
+      if (!isCurrent()) return;
 
       currentTeams = teams;
 
@@ -2554,7 +2582,7 @@
         return;
       }
 
-      if (isSoloMode()) {
+      if (syncSolo && isSoloMode() && isCurrent()) {
         await syncSoloParticipantsToStageResults(
           compId,
           stageKey,
@@ -2577,7 +2605,7 @@
       const prefetched = await prefetchWeighingRows(
         compId, stageKey, Number(wKey.replace("W", "")), teams
       );
-      if (requestId !== tableLoadId) return;
+      if (!isCurrent()) return;
 
       const html = await Promise.all(
         ["A", "B", "C"].map(zone =>
@@ -2592,7 +2620,7 @@
         )
       );
 
-      if (requestId !== tableLoadId) return;
+      if (!isCurrent()) return;
 
       if (zonesWrap) {
         zonesWrap.innerHTML = ["A", "B", "C"]
@@ -2606,6 +2634,7 @@
           .join("");
       }
 
+      renderedTable = { compId, stageKey, stageValue, wKey };
       if (archiveSection) {
         archiveSection.style.display = "block";
       }
@@ -2631,6 +2660,7 @@
       showCompetitionModeHint();
 
     } catch (error) {
+      if (!isCurrent()) return;
       console.error(error);
 
       setMsg(
@@ -2661,7 +2691,10 @@
           "tr[data-entity]"
         );
 
-        if (tr) recalcRowSum(tr);
+        if (tr) {
+          dirtyWeighingRows.add(tr);
+          recalcRowSum(tr);
+        }
       }
     );
 
@@ -2691,7 +2724,10 @@
           line.classList.toggle("fishLine-amur", amur.checked);
         }
 
-        if (tr) recalcRowSum(tr);
+        if (tr) {
+          dirtyWeighingRows.add(tr);
+          recalcRowSum(tr);
+        }
       }
     );
 
@@ -2742,6 +2778,7 @@
             "input[data-fish]"
           )?.focus();
 
+          dirtyWeighingRows.add(tr);
           recalcRowSum(tr);
           return;
         }
@@ -2750,10 +2787,13 @@
           return;
         }
 
-        const { compId, stageKey } =
-          parseStageValue(stageSelect.value);
-
-        const wKey = wSelect.value;
+        const table = renderedTable;
+        if (!table || !zonesWrap.contains(tr) ||
+            stageSelect.value !== table.stageValue || wSelect.value !== table.wKey) {
+          setMsg("Для цього номера спершу завантаж таблицю.", false);
+          return;
+        }
+        const { compId, stageKey, wKey } = table;
 
         const entityId = tr.getAttribute(
           "data-entity"
@@ -2775,6 +2815,9 @@
           return;
         }
 
+        rowSavesInFlight++;
+        const editable = [...tr.querySelectorAll("input, button")].filter(el => !el.disabled);
+        for (const el of editable) el.disabled = true;
         save.disabled = true;
 
         if (statusEl) {
@@ -2789,6 +2832,7 @@
             team,
             collectFish(tr)
           );
+          dirtyWeighingRows.delete(tr);
 
           if (statusEl) {
             statusEl.innerHTML = `
@@ -2838,6 +2882,8 @@
           );
 
         } finally {
+          rowSavesInFlight--;
+          for (const el of editable) el.disabled = false;
           save.disabled = false;
         }
       }
@@ -4229,6 +4275,8 @@
 
       if (btnReloadStages) {
         btnReloadStages.onclick = async () => {
+          if (!canReplaceWeighingTable()) return;
+          clearWeighingTable();
           competitionInfoCache.clear();
           userNameCache.clear();
           sectorMapCache.clear();
@@ -4238,7 +4286,10 @@
       }
 
       if (btnLoadTables) {
-        btnLoadTables.onclick = loadTables;
+        btnLoadTables.onclick = () => loadTables({ syncSolo: true });
+      }
+      if (wSelect) {
+        wSelect.onchange = () => loadTables();
       }
 
       if (btnArchive) {
@@ -4248,6 +4299,9 @@
       if (btnClearLive) {
         btnClearLive.onclick = clearLiveStage;
       }
+
+      // Opening or switching the weighed round only loads its data.
+      if (stageSelect?.value && wSelect) await loadTables();
     });
   }
 

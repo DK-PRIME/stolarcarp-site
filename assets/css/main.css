@@ -50,7 +50,9 @@ body{
   line-height:1.55;
 
   max-width:100%;
-  overflow-x:hidden;
+  overflow-x:hidden; /* Fallback for older browsers. */
+  /* Clip horizontal spill without creating a vertical scroll container. */
+  overflow-x:clip;
 }
 
 a{
@@ -98,6 +100,12 @@ img{
 
   backdrop-filter:none;
   -webkit-backdrop-filter:none;
+}
+
+/* Keep the shared shell sticky where pages customize the base header. */
+html body header.header.header--aligned {
+  position: sticky;
+  top: 0;
 }
 
 .header__row{
@@ -1258,6 +1266,7 @@ body.live-page{
   background-color:var(--bg);
 
   overflow-x:hidden;
+  overflow-x:clip;
 }
 
 body.live-page .main,

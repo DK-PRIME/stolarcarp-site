@@ -1,4 +1,5 @@
 import { getStore } from "@netlify/blobs";
+import { audienceEvent, saveAudience, reportAudience, AUDIENCE_KEY } from "../lib/visit-audience.mjs";
 
 const project = "stolar-carp";
 const apiKey = "AIzaSyBU7BSwGl0laDvHGhrvu14nJWpabsjSoNo";
@@ -40,6 +41,7 @@ async function checkAdmin(request) {
 
 function startDate(period, today) {
   const date = new Date(today + "T00:00:00Z");
+  if (period === "calendar-month") return today.slice(0, 7) + "-01";
   if (period === "week") {
     date.setUTCDate(date.getUTCDate() - 6);
   } else {
@@ -58,7 +60,17 @@ export default async function handler(request) {
       if (request.headers.get("Origin") !== new URL(request.url).origin) {
         return new Response(null, { status: 403 });
       }
-      const path = (await request.text()).replace(/\/$/, "") || "/";
+      const body = await request.text();
+      if (body.length > 1024) return new Response(null, { status: 413 });
+      let payload = null;
+      if (body.startsWith("{")) {
+        try { payload = JSON.parse(body); }
+        catch (_) { return new Response(null, { status: 400 }); }
+      }
+      const raw = payload === null ? body : payload.page;
+      if (typeof raw !== "string") return new Response(null, { status: 400 });
+      const path = raw.replace(/\/$/, "") || "/";
+      const audience = audienceEvent(payload, process.env.VISIT_STATS_KEY);
       const page = path === "/events" ? "/events/" : pages.has(path) ? path : path + ".html";
       if (!pages.has(page)) return new Response(null, { status: 400 });
 
@@ -70,6 +82,7 @@ export default async function handler(request) {
         const dates = current?.data ?? {};
         const views = dates[day] ??= {};
         views[page] = (views[page] ?? 0) + 1;
+        saveAudience(views, audience);
         const condition = current ? { onlyIfMatch: current.etag } : { onlyIfNew: true };
         if ((await store.setJSON(month, dates, condition)).modified) {
           return new Response(null, { status: 204 });
@@ -84,7 +97,7 @@ export default async function handler(request) {
     if (status !== 200) return new Response(null, { status, headers: privateHeaders });
 
     const period = new URL(request.url).searchParams.get("period") ?? "week";
-    if (period !== "week" && period !== "all" && !monthPeriods.has(period)) {
+    if (period !== "week" && period !== "all" && period !== "calendar-month" && !monthPeriods.has(period)) {
       return new Response(null, { status: 400, headers: privateHeaders });
     }
 
@@ -100,6 +113,7 @@ export default async function handler(request) {
       return /^\d{4}-\d{2}-\d{2}$/.test(key) && key >= start && key <= today;
     });
     const byDate = new Map();
+    const audienceByDate = new Map();
     for (let offset = 0; offset < keys.length; offset += 16) {
       const entries = await Promise.all(keys.slice(offset, offset + 16).map(async key => {
         const data = await store.get(key, { type: "json" }) ?? {};
@@ -111,7 +125,8 @@ export default async function handler(request) {
           if (date < start || date > today) continue;
           const views = byDate.get(date) ?? {};
           for (const [page, count] of Object.entries(counts)) {
-            views[page] = (views[page] ?? 0) + count;
+            if (page === AUDIENCE_KEY) audienceByDate.set(date, count);
+            else if (pages.has(page) && Number.isSafeInteger(count)) views[page] = (views[page] ?? 0) + count;
           }
           byDate.set(date, views);
         }
@@ -119,7 +134,9 @@ export default async function handler(request) {
     }
     const rows = [...byDate].sort(([first], [second]) => second.localeCompare(first))
       .map(([date, views]) => ({ date, views }));
-    return Response.json(rows, { headers: privateHeaders });
+    const result = new URL(request.url).searchParams.get("report") === "audience"
+      ? { rows, audience: reportAudience(audienceByDate), enabled: Boolean(process.env.VISIT_STATS_KEY) } : rows;
+    return Response.json(result, { headers: privateHeaders });
   } catch (error) {
     console.error("Visit statistics request failed", error.name);
     return new Response(null, { status: 503, headers: privateHeaders });

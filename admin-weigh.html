@@ -319,6 +319,7 @@
         width: 100%;
       }
     }
+    #stageSelect[hidden], #weighRoundPicker[hidden], #btnLoadTables[hidden], #weighOpenDraw[hidden] { display: none !important; }
   </style>
 <link rel="stylesheet" href="/assets/css/holiday-header.css?v=6">
 <script src="/assets/js/site-theme.js?v=1"></script>
@@ -342,21 +343,21 @@
     <h2 style="margin:0 0 8px 0;">⚖️ Зважування (адмін)</h2>
 
     <div class="muted" style="line-height:1.5">
-      1) Обери етап → 2) Обери W → 3) Внось/виправляй ваги → <b>Зберегти</b>.<br>
-      Дані зберігаються в <b>weighings</b> та <b>stageResults</b>.
+      Тут показано учасників активного етапу з призначеними секторами.
     </div>
 
     <div class="hr"></div>
 
     <div class="row">
       <div>
-        <div class="muted" style="margin-bottom:6px;">Змагання / етап</div>
-        <select id="stageSelect">
+        <div class="muted" style="margin-bottom:6px;">Активний етап</div>
+        <strong id="activeWeighStage" aria-live="polite">Завантаження…</strong>
+        <select id="stageSelect" hidden aria-hidden="true">
           <option value="">— Завантаження… —</option>
         </select>
       </div>
 
-      <div style="flex:0 0 200px;">
+      <div id="weighRoundPicker" hidden style="flex:0 0 200px;">
         <div class="muted" style="margin-bottom:6px;">Номер зважування</div>
         <select id="wSelect">
           <optgroup label="1-ша доба">
@@ -373,14 +374,15 @@
       </div>
 
       <button id="btnReloadStages" class="btn btn--primary" type="button">
-        Оновити список
+        Оновити етап
       </button>
 
-      <button id="btnLoadTables" class="btn btn--accent" type="button">
+      <button id="btnLoadTables" class="btn btn--accent" type="button" hidden>
         Завантажити таблиці
       </button>
     </div>
 
+    <a href="admin-draw.html" id="weighOpenDraw" hidden>Відкрити жеребкування</a>
     <div id="msg" class="muted" style="margin-top:10px;"></div>
     <div id="debug" class="muted" style="margin-top:6px;white-space:pre-wrap;"></div>
   </div>
@@ -433,7 +435,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <script src="assets/js/firebase-init.js"></script>
-<script src="assets/js/admin-weighings.js?v=20261218-round2"></script>
+<script src="assets/js/admin-weighings.js?v=20261218-drawready1"></script>
 
 <script src="/assets/js/admin-live-publisher-frame.js?v=1"></script>
 </body>

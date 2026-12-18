@@ -35,6 +35,9 @@
 
   const stageSelect = $("stageSelect");
   const wSelect = $("wSelect");
+  const activeWeighStage = $("activeWeighStage");
+  const weighRoundPicker = $("weighRoundPicker");
+  const weighOpenDraw = $("weighOpenDraw");
   const msgEl = $("msg");
   const dbgEl = $("debug");
   const zonesWrap = $("zonesWrap");
@@ -76,6 +79,13 @@
       return false;
     }
     return true;
+  }
+
+  function setDrawGate(ready, showDraw = false) {
+    const loadButton = $("btnLoadTables");
+    if (weighRoundPicker) weighRoundPicker.hidden = !ready;
+    if (loadButton) loadButton.hidden = !ready;
+    if (weighOpenDraw) weighOpenDraw.hidden = !showDraw;
   }
 
   function clearWeighingTable() {
@@ -1182,6 +1192,8 @@
 
   async function loadStages() {
     if (!stageSelect) return;
+    setDrawGate(false);
+    if (activeWeighStage) activeWeighStage.textContent = "Завантаження…";
 
     stageSelect.innerHTML =
       `<option value="">— Завантаження… —</option>`;
@@ -1190,7 +1202,7 @@
       const appSnap = await db
         .collection("settings")
         .doc("app")
-        .get();
+        .get({ source: "server" });
 
       const app = appSnap.exists
         ? appSnap.data() || {}
@@ -1204,7 +1216,8 @@
         app.activeStageId
       );
 
-      if (!compId || !stageKey) {
+      if (!compId || !stageKey || app.liveClosed === true) {
+        if (activeWeighStage) activeWeighStage.textContent = "Немає активного етапу";
         stageSelect.innerHTML =
           `<option value="">— Немає активного етапу —</option>`;
 
@@ -1295,6 +1308,7 @@
       `;
 
       stageSelect.value = value;
+      if (activeWeighStage) activeWeighStage.textContent = `${compTitle} — ${title}`;
 
       const typeText =
         info.kind === "season"
@@ -1313,6 +1327,7 @@
       console.error(error);
 
       configureCompetitionModeUI("unknown");
+      if (activeWeighStage) activeWeighStage.textContent = "";
 
       stageSelect.innerHTML =
         `<option value="">— Помилка —</option>`;
@@ -1329,9 +1344,27 @@
   // REGISTRATIONS
   // =====================================================
 
+  async function assertOpenWeighStage(compId, stageKey) {
+    const id = stageResultsId(compId, stageKey);
+    const [settings, result] = await Promise.all([
+      db.collection("settings").doc("app").get({ source: "server" }),
+      db.collection("stageResults").doc(id).get({ source: "server" })
+    ]);
+    const app = settings.data() || {};
+    const stage = result.data() || {};
+    if (app.liveClosed === true || norm(app.activeCompetitionId) !== compId ||
+        norm(app.activeStageId) !== stageKey || stage.archived === true ||
+        stage.isArchived === true || stage.archivePending === true) {
+      const error = new Error("Цей етап уже не активний. Натисни «Оновити етап».");
+      error.code = "STAGE_INACTIVE";
+      throw error;
+    }
+  }
+
   async function loadTeamsFromRegistrations(
     compId,
-    stageKey
+    stageKey,
+    { fresh = false } = {}
   ) {
     const info = await getCompetitionInfo(compId);
 
@@ -1388,7 +1421,7 @@
     const isMain = !stageKey || stageKey === "main";
     if (!isMain) query = query.where("stageId", "==", stageKey);
 
-    const snap = await query.get();
+    const snap = fresh ? await query.get({ source: "server" }) : await query.get();
     // Historical one-offs stored an absent or null stageId; Firestore IN
     // values are not a reliable substitute for that compatibility check.
     const eligible = isMain ? snap.docs.filter(doc => {
@@ -2540,6 +2573,9 @@
     setDbg("");
 
     try {
+      setDrawGate(false);
+      await assertOpenWeighStage(compId, stageKey);
+      if (!isCurrent()) return;
       const info = await getCompetitionInfo(
         compId,
         true
@@ -2560,7 +2596,8 @@
       const teams =
         await loadTeamsFromRegistrations(
           compId,
-          stageKey
+          stageKey,
+          { fresh: true }
         );
 
       if (!isCurrent()) return;
@@ -2574,8 +2611,9 @@
           archiveSection.style.display = "none";
         }
 
+        setDrawGate(false, true);
         setMsg(
-          "Немає підтверджених учасників із жеребкуванням.",
+          "Поки немає підтверджених учасників із сектором.",
           false
         );
 
@@ -2635,6 +2673,7 @@
       }
 
       renderedTable = { compId, stageKey, stageValue, wKey };
+      setDrawGate(true);
       if (archiveSection) {
         archiveSection.style.display = "block";
       }
@@ -4282,6 +4321,7 @@
           sectorMapCache.clear();
 
           await loadStages();
+          if (stageSelect?.value) await loadTables();
         };
       }
 

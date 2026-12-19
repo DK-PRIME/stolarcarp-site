@@ -846,7 +846,31 @@
         metricCell("Середнє місце в зоні", formatMetric(place))
       );
       root.querySelector("[data-species-detail-coverage]").hidden =
-        Object.values(coverage).every(value => value === entries.length);
+        lake === defaultLake || Object.values(coverage).every(value => value === entries.length);
+      if (lake === defaultLake) {
+        const peaks = {};
+        const names = { carp: "Найбільший короп", amur: "Найбільший амур", sturgeon: "Найбільший осетер" };
+        const addPeak = (type, kg) => {
+          const value = metric(kg);
+          if (Object.hasOwn(names, type) && value > (peaks[type] || 0)) peaks[type] = value;
+        };
+        for (const entry of records) {
+          const row = entry.row;
+          for (const fish of entry.fish) addPeak(fish.type, fish.kg);
+          for (const type of Object.keys(names)) {
+            const verified = row.verifiedSpecies?.counts?.[type];
+            if (verified?.count > 0 && verified.maxKg <= verified.weight) addPeak(type, verified.maxKg);
+            const field = { carp: "bigCarp", amur: "bigAmur", sturgeon: "bigSturgeon" }[type];
+            if (row.speciesSourceIncomplete !== true && fishCount(row[type + "Count"]) > 0) {
+              addPeak(type, row[field] ?? row[field + "Kg"]);
+            }
+          }
+        }
+        fishCounts.replaceChildren(...Object.entries(names).flatMap(([type, label]) =>
+          peaks[type] ? [metricCell(label, formatMetric(peaks[type]) + " кг")] : []
+        ));
+        fishCounts.hidden = !fishCounts.childElementCount;
+      } else {
       fishCounts.replaceChildren(
         ...[...new Set([...Object.keys(fishTypes), ...entries.flatMap(entry => Object.keys(cachedObservation(entry).exact))])]
           .map(type => {
@@ -861,6 +885,7 @@
           }),
         ...(unknown ? [metricCell("Вид невідомий", `${unknown} шт`)] : [])
       );
+      }
 
       const target = root.querySelector('[data-catch-table="fish"]');
       const fishTable = target.querySelector("table");
@@ -872,7 +897,7 @@
         ]));
         return tr;
       }));
-      target.hidden = !rows.length;
+      target.hidden = lake === defaultLake || !rows.length;
       fishTable.tBodies[0].replaceChildren(...rows);
       root.querySelector("[data-catch-details]").hidden = !records.length;
     }
@@ -890,6 +915,12 @@
       const fragments = entries.map(entry => {
         const tr = element("tr");
         const row = entry.row;
+        const count = metric(row.totalCount ?? row.fishCount);
+        const counts = lake === defaultLake && row.speciesCorrection === true ? speciesObservation(row).exact : {};
+        const names = { carp: "короп", amur: "амур", sturgeon: "осетер" };
+        const details = Object.entries(names).filter(([type]) => counts[type] > 0)
+          .map(([type, label]) => label + ": " + counts[type]).join(", ");
+        const fishText = formatMetric(count) + (details ? " (" + details + ")" : "");
         tr.append(...resultCells(table, [
           entry.year,
           entry.title,
@@ -897,7 +928,7 @@
           entry.key || "—",
           row.teamName || row.team || row.participantName || "—",
           formatMetric(metric(row.totalWeight ?? row.totalWeightKg)),
-          formatMetric(metric(row.totalCount ?? row.fishCount)),
+          fishText,
           formatMetric(metric(row.bigFish ?? row.bigFishKg)),
           entry.zonePlace ? `${entry.zonePlace} · зона ${entry.key[0]}` : "—"
         ]));
@@ -909,7 +940,7 @@
       const count = entries.length ? `Протоколів ${period()}: ${entries.length}.` :
         `Для цього сектора ${period()} результатів немає.`;
       status.textContent = pending ? "Завантажую результати секторів…" :
-        count + (limited ? " Частина джерел архіву зараз недоступна." : "");
+        count + (limited && lake !== defaultLake ? " Частина джерел архіву зараз недоступна." : "");
     }
 
     async function loadStage(item, year) {
@@ -970,8 +1001,27 @@
           byPhysicalSector.set(number, null);
           continue;
         }
+        let correction = null;
+        if (lake === defaultLake && key) {
+          const raw = item.data["sectorSpeciesCorrection" + key];
+          if (typeof raw === "string" && raw.length <= 512) {
+            try { correction = JSON.parse(raw); } catch { /* Ignore an invalid supplement. */ }
+          }
+        }
+        const totalCount = fishCount(row.totalCount ?? row.fishCount);
+        const totalWeight = metric(row.totalWeight ?? row.totalWeightKg);
+        const c = fishCount(correction?.carpCount);
+        const a = fishCount(correction?.amurCount);
+        const bigCarp = metric(correction?.bigCarp);
+        const bigAmur = metric(correction?.bigAmur);
+        const verified = correction && correction.number === number &&
+          clean(correction.team) === clean(row.teamName || row.team || row.participantName) &&
+          Number.isInteger(totalCount) && c !== null && a !== null && c + a === totalCount &&
+          correction.totalCount === totalCount && Math.abs(metric(correction.totalWeight) - (totalWeight ?? NaN)) < 0.0005 &&
+          bigCarp !== null && bigAmur !== null && bigCarp <= totalWeight && bigAmur <= totalWeight;
+        const result = verified ? { ...row, carpCount: c, amurCount: a, bigCarp, bigAmur, speciesCorrection: true } : row;
         byPhysicalSector.set(number, {
-          number, row, key, title: stageTitle(item),
+          number, row: result, sourceRow: row, key, title: stageTitle(item),
           tournament: `season:${year}:${item.id}`, year, average: fieldAverage,
           zonePlace: places.get(row)
         });
@@ -982,8 +1032,9 @@
       const entries = [];
       for (const entry of byPhysicalSector.values()) {
         if (!entry) continue;
-        numbers.set(entry.row, entry.number);
-        entries.push({ ...entry, date });
+        const { sourceRow, ...result } = entry;
+        numbers.set(sourceRow, entry.number);
+        entries.push({ ...result, date });
       }
       if (stageLake === lake || mapping.size || rows.some(row => row?.lakeId === lake)) {
         discovered.set(`season:${year}:${item.id}`, { year, title: stageTitle(item) });
@@ -1170,3 +1221,4 @@
 
   window.scSectorHistory = { create, sectorNumber };
 })();
+

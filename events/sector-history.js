@@ -100,6 +100,16 @@
   }
 
   function summarize(entries) {
+    let pairedWeight = 0;
+    let pairedFish = 0;
+    for (const { row } of entries) {
+      const weight = metric(row.totalWeight ?? row.totalWeightKg);
+      const fish = metric(row.totalCount ?? row.fishCount);
+      if (weight > 0 && Number.isSafeInteger(fish) && fish > 0) {
+        pairedWeight += weight;
+        pairedFish += fish;
+      }
+    }
     const count = entries.length;
     const weights = entries.map(({ row }) => metric(row.totalWeight ?? row.totalWeightKg));
     const comparable = entries.flatMap((entry, index) =>
@@ -114,6 +124,7 @@
       count,
       rating: sectorRating(comparable),
       weight: average(known(weights)),
+      averageFishWeight: pairedFish ? pairedWeight / pairedFish : null,
       fish: average(known(entries.map(({ row }) => metric(row.totalCount ?? row.fishCount)))),
       podium: places.length ? prizes / places.length : null,
       prizes,
@@ -507,6 +518,13 @@
     const results = table.querySelector("tbody");
     const ranking = root.querySelector("[data-sector-ranking]");
     const coverage = root.querySelector("[data-sector-coverage]");
+    if (lake === defaultLake) {
+      const lastHeader = ranking.querySelector('[data-sort="count"]');
+      lastHeader.dataset.sort = "averageFishWeight";
+      lastHeader.setAttribute("aria-label", "Середня вага однієї риби, кг");
+      lastHeader.querySelector("span").textContent = "Середня риба, кг";
+      lastHeader.querySelector("small").textContent = "Риба, кг";
+    }
     const sortButtons = [...ranking.querySelectorAll("[data-sort]")];
     const percent = new Intl.NumberFormat("uk-UA", {
       style: "percent", maximumFractionDigits: 0, signDisplay: "exceptZero"
@@ -575,7 +593,7 @@
           formatMetric(stat.rating, percent),
           formatMetric(stat.weight), formatMetric(stat.fish),
           stat.knownPlaces ? `${stat.prizes} / ${stat.knownPlaces}` : "—",
-          formatMetric(stat.bigFish), stat.count
+          formatMetric(stat.bigFish), lake === defaultLake ? formatMetric(stat.averageFishWeight) : stat.count
         ];
         const highlights = [
           stat.rank === 1 ? "Лідер рейтингу" : "",
@@ -772,7 +790,12 @@
         if (sectorNumbers.length && !buttons.has(selected)) selected = sectorNumbers[0];
       }
       const savedRanking = preset?.periods?.[selectedYear || "all"]?.standard;
-      stats = savedRanking ? savedRanking.map(row => ({ ...row })) : sectorNumbers.map(number => ({
+      stats = savedRanking ? savedRanking.map(row => ({
+        ...row,
+        ...(lake === defaultLake ? {
+          averageFishWeight: summarize(entries.filter(entry => entry.number === row.number)).averageFishWeight
+        } : {})
+      })) : sectorNumbers.map(number => ({
         number, ...summarize(entries.filter(entry => entry.number === number))
       })).filter(stat => stat.count > 0);
       coverage.textContent = tournaments.length

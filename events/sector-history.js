@@ -522,8 +522,8 @@
       const lastHeader = ranking.querySelector('[data-sort="count"]');
       lastHeader.dataset.sort = "averageFishWeight";
       lastHeader.setAttribute("aria-label", "Середня вага однієї риби, кг");
-      lastHeader.querySelector("span").textContent = "Середня риба, кг";
-      lastHeader.querySelector("small").textContent = "Риба, кг";
+      lastHeader.querySelector("span").textContent = "Середня вага";
+      lastHeader.querySelector("small").textContent = "СВ";
     }
     const sortButtons = [...ranking.querySelectorAll("[data-sort]")];
     const percent = new Intl.NumberFormat("uk-UA", {

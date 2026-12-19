@@ -4,7 +4,7 @@
   let ready;
   let lastPayload;
   let lastAdapter;
-  const load = () => fetch("/.netlify/functions/public-archive")
+  const load = (scope = "") => fetch("/.netlify/functions/public-archive" + (scope === "index" ? "?archiveIndex=1" : ""))
       .then(response => {
         if (!response.ok) throw new Error("Публічний архів тимчасово недоступний.");
         return response.json();
@@ -49,15 +49,17 @@
         return lastAdapter;
   };
 
-  window.scPublicArchive = () => {
+  window.scPublicArchive = (scope = "") => {
+    const index = scope === "index";
     if (window.scPublicRead) {
-      return window.scPublicRead("archive-bundle-v1", load, {
-        ttlMs: data => data?.limited ? 60000 : 15 * 60000,
+      return window.scPublicRead(index ? "archive-index-v1" : "archive-bundle-v1", () => load(scope), {
+        ttlMs: data => index || data?.limited ? 60000 : 15 * 60000,
         persist: true,
         maxStaleMs: 24 * 3600000,
         onStale: data => ({ ...data, limited: true })
       }).then(toAdapter);
     }
+    if (index) return load(scope).then(toAdapter);
     if (!ready) ready = load().then(toAdapter).catch(error => {
       ready = null;
       throw error;

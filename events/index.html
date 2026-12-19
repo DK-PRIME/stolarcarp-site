@@ -651,6 +651,58 @@
 
   </style>
   <style>
+    .oneoff-years { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    .oneoff-year-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 106px;
+      min-height: 46px;
+      padding: 9px 20px;
+      text-decoration: none;
+      cursor: pointer;
+      border: 1px solid rgba(250,204,21,.42);
+      border-radius: 13px;
+      background: #151a2b;
+      color: #ffda78;
+      font-size: 1.15rem;
+      font-weight: 850;
+    }
+    .oneoff-year-link:hover { background: #ffda78; color: #151a2b; }
+    .oneoff-year-link:focus-visible { outline: 2px solid #ffda78; outline-offset: 3px; }
+    .oneoff-record {
+      min-width: 0;
+      text-align: left;
+      border: 1px solid rgba(250,204,21,.28);
+      border-radius: 16px;
+      background: #151a2b;
+      color: #e2e8f0;
+    }
+    .oneoff-record > summary {
+      cursor: pointer;
+      padding: 15px 16px;
+      color: #f8fafc;
+    }
+    .oneoff-record summary strong { color: #ffda78; }
+    .oneoff-date { margin: 0; padding: 14px 16px 8px; }
+    .oneoff-event-link { display: block; padding: 15px 16px; text-decoration: none; }
+    .oneoff-event-link strong { color: #ffda78; }
+    .oneoff-record > p:not(.oneoff-date) { padding: 0 16px 14px; }
+    .oneoff-protocol {
+      padding: 0 12px 12px;
+      overflow-x: auto;
+    }
+    .oneoff-protocol table {
+      width: 100%;
+      white-space: nowrap;
+      text-align: left;
+    }
+    .oneoff-protocol caption {
+      text-align: left;
+      color: #cbd5e1;
+      padding: 0 4px 8px;
+    }
+    .oneoff-protocol :is(th,td) { padding: 8px 6px; }
     .sector-archive-link {
       display: inline-flex;
       align-items: center;
@@ -781,23 +833,20 @@
     </div>
 
 
-    <h1 class="archive-title">
+    <h1 id="archiveHeading" class="archive-title">
       Архів турнірів
       <br>
       STOLAR CARP
     </h1>
 
 
-    <div class="archive-subtitle">
-      Історія сезонів STOLAR CARP:
-      етапи, Фінали,
-      підсумковий рейтинг,
-      призери та Big Fish.
-    </div>
-
-
+    <div id="seasonArchiveView">
     <a class="sector-archive-link" href="season.html?view=sectors">
       Статистика водойм <span aria-hidden="true">→</span>
+    </a>
+
+    <a class="sector-archive-link" href="?view=oneoff">
+      Разові змагання <span aria-hidden="true">→</span>
     </a>
 
     <div
@@ -848,6 +897,16 @@
         class="completed-grid"
       ></div>
 
+    </section>
+
+    </div>
+
+    <div id="oneOffNavigation" hidden>
+      <a id="oneOffBack" class="sector-archive-link" href="index.html">← До архіву</a>
+    </div>
+    <section id="oneOffArchive" class="completed-seasons" aria-labelledby="archiveHeading" hidden>
+      <p id="oneOffStatus" class="archive-status" role="status">Завантаження результатів…</p>
+      <div id="oneOffList" style="display:grid; gap:12px;"></div>
     </section>
 
   </section>
@@ -926,13 +985,32 @@
      ====================================================== -->
 
 <script src="/assets/js/public-read-cache.js?v=1"></script>
-  <script src="/assets/js/public-archive.js?v=2"></script>
+  <script src="/assets/js/public-archive.js?v=20261219-index1"></script>
 <script>
 
 (async function () {
 
   "use strict";
 
+
+  const archiveParams = new URLSearchParams(location.search);
+  const oneOffMode = archiveParams.get("view") === "oneoff";
+  const rawYear = archiveParams.get("year") || "";
+  const oneOffEvent = archiveParams.get("event") || "";
+  const oneOffYear = /^(19|20)\d{2}$/.test(rawYear) ? rawYear : "";
+  if (oneOffMode) {
+    document.getElementById("archiveHeading").textContent =
+      oneOffYear ? `Разові змагання · ${oneOffYear}` : "Разові змагання";
+    if (oneOffYear) {
+      const back = document.getElementById("oneOffBack");
+      back.href = oneOffEvent ? "?view=oneoff&year=" + encodeURIComponent(oneOffYear) : "?view=oneoff";
+      back.textContent = oneOffEvent ? "← До змагань року" : "← До років";
+    }
+    document.getElementById("seasonArchiveView").hidden = true;
+    document.getElementById("oneOffNavigation").hidden = false;
+    document.getElementById("oneOffArchive").hidden = false;
+    document.title = "Разові змагання — STOLAR CARP";
+  }
 
   const currentWrap =
     document.getElementById(
@@ -1013,6 +1091,75 @@
   }
 
 
+  async function renderOneOffArchive() {
+    const list = document.getElementById("oneOffList");
+    const status = document.getElementById("oneOffStatus");
+    try {
+      const params = new URLSearchParams({ oneOff: oneOffEvent ? "event" : oneOffYear ? "year" : "years" });
+      if (oneOffYear) params.set("year", oneOffYear);
+      if (oneOffEvent) params.set("event", oneOffEvent);
+      const response = await fetch("/.netlify/functions/public-archive?" + params);
+      if (response.status === 404) {
+        status.textContent = "Збережений протокол не знайдено.";
+        return;
+      }
+      if (!response.ok) throw new Error("Public one-off archive: " + response.status);
+      const data = await response.json();
+      status.hidden = true;
+      const dateFormat = new Intl.DateTimeFormat("uk-UA", {
+        day: "numeric", month: "long", year: "numeric", timeZone: "Europe/Kyiv"
+      });
+      const weightFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 3 });
+      const stamp = value => Number.isFinite(Date.parse(value)) ? Date.parse(value) : 0;
+      const weight = value => Number.isFinite(value) ? weightFormat.format(value) : "—";
+      const count = value => Number.isInteger(value) ? String(value) : "—";
+      const card = item => {
+        const date = stamp(item.startDate);
+        const rows = [...item.rows].sort((a, b) =>
+          a.sector.localeCompare(b.sector, "uk", { numeric: true }) || a.team.localeCompare(b.team, "uk"));
+        return `<article class="oneoff-record">
+          <p class="oneoff-date">${esc(date ? dateFormat.format(date) : item.year)}</p>
+          ${rows.length ? `<div class="oneoff-protocol">
+            <table class="table">
+              <caption>Результати за секторами · риб / кг</caption>
+              <thead><tr><th scope="col">Сектор</th><th scope="col">Команда / учасник</th>
+                ${Array.from({length:6},(_,i)=>`<th scope="col">W${i+1}</th>`).join("")}
+                <th scope="col">Риб</th><th scope="col">Вага</th><th scope="col">Big Fish</th>
+              </tr></thead><tbody>${rows.map(row => `<tr>
+                <td>${esc(row.sector || "—")}</td><th scope="row">${esc(row.team)}</th>
+                ${row.rounds.map(slot => `<td>${slot ? `${count(slot.count)} / ${weight(slot.weight)}` : "—"}</td>`).join("")}
+                <td>${count(row.totalCount)}</td><td>${weight(row.totalWeight)}</td><td>${weight(row.bigFish)}</td>
+              </tr>`).join("")}</tbody>
+            </table></div>` : "<p>Збережених зважувань немає.</p>"}
+        </article>`;
+      };
+      if (oneOffEvent) {
+        document.getElementById("archiveHeading").textContent = data.protocol.title;
+        list.innerHTML = card(data.protocol);
+        return;
+      }
+      if (oneOffYear && data.events.length) {
+        list.innerHTML = [...data.events].sort((a, b) => stamp(b.startDate) - stamp(a.startDate))
+          .map(event => `<a class="oneoff-event-link oneoff-record" href="?view=oneoff&amp;year=${encodeURIComponent(oneOffYear)}&amp;event=${encodeURIComponent(event.id)}"><strong>${esc(event.title)}</strong>${stamp(event.startDate) ? " · " + esc(dateFormat.format(stamp(event.startDate))) : ""}</a>`).join("");
+      } else if (!oneOffYear && data.years.length) {
+        list.innerHTML = `<div class="oneoff-years">${[...data.years].sort().reverse()
+          .map(year => `<a class="oneoff-year-link" href="?view=oneoff&amp;year=${encodeURIComponent(year)}">${esc(year)}</a>`).join("")}</div>`;
+      } else {
+        status.hidden = false;
+        status.textContent = oneOffYear ? "За цей рік збережених результатів немає." : "Збережених результатів поки немає.";
+      }
+    } catch (error) {
+      console.warn("[Archive Index] One-off archive:", error);
+      status.hidden = false;
+      status.textContent = "Не вдалося завантажити разові змагання.";
+    }
+  }
+
+  if (oneOffMode) {
+    await renderOneOffArchive();
+    return;
+  }
+
   /* =======================================================
      FIREBASE READY
      ======================================================= */
@@ -1034,7 +1181,7 @@
 
 
   const db =
-    await window.scPublicArchive().catch(error => {
+    await window.scPublicArchive("index").catch(error => {
       console.warn("[Archive Index] Public snapshot:", error);
       return null;
     });
@@ -1052,10 +1199,10 @@
 
     }
 
+    document.getElementById("oneOffStatus").textContent = "Архів тимчасово недоступний.";
     return;
 
   }
-
 
   /* =======================================================
      SEASONS
@@ -1206,6 +1353,7 @@
 
         item.hasArchive =
           true;
+        item.hasPublicOverview = data.status === "archived" && data.publicOverview?.version === 1;
 
 
         const stages =
@@ -1429,7 +1577,7 @@
               class="completed-season"
               href="season.html?year=${encodeURIComponent(
                 item.year
-              )}"
+              )}${item.hasPublicOverview ? "&amp;snapshot=1" : ""}"
               aria-label="Відкрити сезон ${esc(
                 item.year
               )}"
@@ -1475,11 +1623,8 @@
       archivedSeasons.length
     ) {
 
-      status.textContent =
-        "Поточний сезон завершено.";
-
-      status.className =
-        "archive-status";
+      status.textContent = "";
+      status.hidden = true;
 
     } else {
 

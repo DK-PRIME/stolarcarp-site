@@ -4138,6 +4138,197 @@
   // BUILD ONE ARCHIVE DOCUMENT
   // =========================================================
 
+  function getSlotCount(slot) {
+    if (!slot) return 0;
+
+    return num(
+      slot.c ??
+      slot.count ??
+      slot.fishCount
+    );
+  }
+
+  function getSlotAmurCount(slot) {
+    if (!slot) return 0;
+
+    if (slot.amurCount != null) {
+      return num(slot.amurCount);
+    }
+
+    const fish =
+      Array.isArray(slot.fish)
+        ? slot.fish
+        : [];
+
+    if (fish.length) {
+      return fish.filter(item => {
+        if (
+          !item ||
+          typeof item !== "object"
+        ) {
+          return false;
+        }
+
+        return (
+          item.isAmur === true ||
+          clean(item.fishType) === "amur"
+        );
+      }).length;
+    }
+
+    return 0;
+  }
+
+  function getSlotCarpCount(slot) {
+    if (!slot) return 0;
+
+    if (slot.carpCount != null) {
+      return num(slot.carpCount);
+    }
+
+    const fish =
+      Array.isArray(slot.fish)
+        ? slot.fish
+        : [];
+
+    if (fish.length) {
+      return fish.filter(item => {
+        if (
+          !item ||
+          typeof item !== "object"
+        ) {
+          return false;
+        }
+
+        return !(
+          item.isAmur === true ||
+          clean(item.fishType) === "amur"
+        );
+      }).length;
+    }
+
+    const total =
+      getSlotCount(slot);
+
+    const amur =
+      getSlotAmurCount(slot);
+
+    return Math.max(
+      0,
+      total - amur
+    );
+  }
+
+  function getRowFishStats(row) {
+    const slots = [
+      row?.w1,
+      row?.w2,
+      row?.w3,
+      row?.w4
+    ];
+
+    const totalCount =
+      num(row?.totalCount);
+
+    let amurCount = 0;
+    let carpCount = 0;
+
+    if (row?.amurCount != null) {
+      amurCount =
+        num(row.amurCount);
+    } else {
+      amurCount =
+        slots.reduce(
+          (sum, slot) =>
+            sum +
+            getSlotAmurCount(slot),
+          0
+        );
+    }
+
+    if (row?.carpCount != null) {
+      carpCount =
+        num(row.carpCount);
+    } else {
+      const slotCarpCount =
+        slots.reduce(
+          (sum, slot) =>
+            sum +
+            getSlotCarpCount(slot),
+          0
+        );
+
+      if (slotCarpCount > 0) {
+        carpCount =
+          slotCarpCount;
+      } else {
+        carpCount =
+          Math.max(
+            0,
+            totalCount -
+            amurCount
+          );
+      }
+    }
+
+    return {
+      totalCount,
+      carpCount,
+      amurCount
+    };
+  }
+
+  function buildArchivedCatchTotals(stages) {
+    let totalWeight = 0;
+    let totalCount = 0;
+    let carpCount = 0;
+    let amurCount = 0;
+
+    stages.forEach(item => {
+      const rows =
+        Array.isArray(
+          item?.data?.standings
+        )
+          ? item.data.standings
+          : [];
+
+      rows.forEach(row => {
+        totalWeight +=
+          num(row?.totalWeight);
+
+        const fishStats =
+          getRowFishStats(row);
+
+        totalCount +=
+          fishStats.totalCount;
+
+        carpCount +=
+          fishStats.carpCount;
+
+        amurCount +=
+          fishStats.amurCount;
+      });
+    });
+
+    if (
+      totalCount > 0 &&
+      carpCount + amurCount !== totalCount
+    ) {
+      carpCount =
+        Math.max(
+          0,
+          totalCount - amurCount
+        );
+    }
+
+    return {
+      totalWeight,
+      totalCount,
+      carpCount,
+      amurCount
+    };
+  }
+
   function buildMainArchiveDocument(
     source
   ) {
@@ -4333,7 +4524,8 @@
       ranking,
       ...(source.rating?.seasonRankingConfig ? {
         competitionId: source.rating.competitionId,
-        outsideFinal: currentPayload.outsideFinal || []
+        outsideFinal: currentPayload.outsideFinal || [],
+        publicOverview: { version: 1, ...buildArchivedCatchTotals(source.stageDocuments) }
       } : {}),
 
       podium,

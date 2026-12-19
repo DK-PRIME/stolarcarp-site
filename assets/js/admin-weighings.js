@@ -4101,14 +4101,31 @@
       } else {
         const data = competition.data() || {};
         const startAt = data.startAt || data.schedule?.startAt || stageData.startAt || null;
-        const year = norm(data.year || data.seasonYear);
+        const configuredYear = norm(data.year || data.seasonYear);
+        const date = typeof startAt?.toDate === "function" ? startAt.toDate() : new Date(startAt || NaN);
+        const year = /^(19|20)\d{2}$/.test(configuredYear) ? configuredYear :
+          new Intl.DateTimeFormat("en", { year: "numeric", timeZone: "Europe/Kyiv" })
+            .format(Number.isFinite(date.getTime()) ? date : new Date());
         const lakeId = norm(data.lakeId || data.lake?.id || stageData.lakeId);
+        const title = norm(data.name || data.title || stageData.stageName) || "Разові змагання";
+        const startDate = Number.isFinite(date.getTime()) ? date.toISOString() : null;
+        const yearsRef = results.doc("__oneoff_archive_years_v1");
+        const yearRef = results.doc("__oneoff_archive_" + year + "_v1");
+        const [yearsSnap, yearSnap] = await Promise.all([tx.get(yearsRef), tx.get(yearRef)]);
+        const years = new Set((Array.isArray(yearsSnap.data()?.years) ? yearsSnap.data().years : [])
+          .filter(value => /^(19|20)\d{2}$/.test(value)));
+        years.add(year);
+        const events = (Array.isArray(yearSnap.data()?.events) ? yearSnap.data().events : [])
+          .filter(item => item?.id && item.id !== stageDocId);
+        events.push({ id: stageDocId, title, startDate });
+        tx.set(yearsRef, { archiveCatalog: "oneoff-years-v1", years: [...years].sort().reverse() });
+        tx.set(yearRef, { archiveCatalog: "oneoff-year-v1", year, events });
         tx.set(stageRef, {
           compId, stageId: stageKey, lakeId, seasonYear: year, competitionType: "oneoff",
-          stageName: stageData.stageName || data.name || data.title || stageDocId,
-          startAt, archived: true, isLive: false, isActive: false, archivedAt: timestamp(),
+          stageName: title, startAt, archived: true, isLive: false, isActive: false, archivedAt: timestamp(),
           sectorSpecies: precomputeSectorSpecies(stageData, oneoffWeights),
-          retainedForSectorHistory: /^(19|20)\d{2}$/.test(year) && Boolean(lakeId)
+          retainedForSectorHistory: /^(19|20)\d{2}$/.test(configuredYear) && Boolean(lakeId),
+          publicOneOffArchive: true
         }, { merge: true });
       }
       if (nextRef) {

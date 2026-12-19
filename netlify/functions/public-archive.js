@@ -3,6 +3,7 @@
 const project = "stolar-carp";
 const endpoint = `https://firestore.googleapis.com/v1/projects/${project}/databases/(default)/documents`;
 const ttl = 3600;
+const historical2026 = require("../data/season-overview-2026.json");
 const sectorRowFields = [
   "lakeId", "lakeSectorNumber", "drawKey", "drawZone", "drawSector", "zone", "sector",
   "teamName", "team", "participantName", "totalCount", "fishCount",
@@ -194,8 +195,191 @@ async function build() {
   return { generatedAt: new Date().toISOString(), limited, documents };
 }
 
+const archiveYear = value => typeof value === "string" && /^(19|20)\d{2}$/.test(value);
+const archiveId = value => typeof value === "string" && /^[^/\u0000-\u001f]{1,300}$/.test(value) &&
+  !value.startsWith("__") && value !== "." && value !== "..";
+function projectOneOff(data, year) {
+    const numeric = value => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+    const label = value => typeof value === "string" ? value.trim() : "";
+    return {
+      title: label(data.stageName) || "Разові змагання",
+      year, startDate: data.startAt || null, archivedAt: data.archivedAt || null,
+      rows: data.teams.flatMap(row => {
+        if (!row || typeof row !== "object" || Array.isArray(row)) return [];
+        const team = label(row.entryType === "solo" ? row.participantName : row.teamName || row.team);
+        const sector = label(row.drawKey) || [row.zone || row.drawZone, row.sector ?? row.drawSector].filter(Boolean).join("");
+        if (!team) return [];
+        return [{
+          team, sector,
+          rounds: Array.from({ length: 6 }, (_, i) => {
+            const slot = row["w" + (i + 1)];
+            const count = numeric(slot?.c ?? slot?.count);
+            const weight = numeric(slot?.w ?? slot?.weight);
+            return count === null || weight === null ? null : { count, weight };
+          }),
+          totalCount: numeric(row.totalCount ?? row.total),
+          totalWeight: numeric(row.totalWeight ?? row.totalWeightKg),
+          bigFish: numeric(row.bigFish ?? row.bigFishKg)
+        }];
+      })
+    };
+}
+
+function oneOffResponse(data, statusCode = 200, maxAge = 60) {
+  return { statusCode, headers: {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": statusCode === 200 ? `public, max-age=${maxAge}` : "no-store",
+  }, body: JSON.stringify(data) };
+}
+
+async function oneOffArchive(params) {
+  const mode = params.oneOff;
+  const year = params.year;
+  const event = params.event;
+  if (!["years", "year", "event"].includes(mode) ||
+      (mode !== "years" && !archiveYear(year)) ||
+      (mode === "event" && !archiveId(event))) return oneOffResponse({}, 400);
+  const id = mode === "years" ? "__oneoff_archive_years_v1" :
+    mode === "year" ? `__oneoff_archive_${year}_v1` : event;
+  try {
+    const doc = await request("/stageResults/" + encodeURIComponent(id));
+    const data = decodeFields(doc.fields);
+    if (mode === "years" && data.archiveCatalog === "oneoff-years-v1") {
+      return oneOffResponse({ years: (Array.isArray(data.years) ? data.years : []).filter(archiveYear) });
+    }
+    if (mode === "year" && data.archiveCatalog === "oneoff-year-v1" && data.year === year) {
+      return oneOffResponse({ events: (Array.isArray(data.events) ? data.events : [])
+        .filter(row => archiveId(row?.id))
+        .map(row => ({ id: row.id, title: String(row.title || "Разові змагання"), startDate: row.startDate || null })) });
+    }
+    if (mode === "event" && data.publicOneOffArchive === true && data.archived === true &&
+        data.competitionType === "oneoff" && String(data.seasonYear) === year && Array.isArray(data.teams)) {
+      return oneOffResponse({ protocol: projectOneOff(data, year) }, 200, 900);
+    }
+    return oneOffResponse({}, 404);
+  } catch (error) {
+    if (error.status === 404) {
+      if (mode === "years") return oneOffResponse({ years: [] });
+      if (mode === "year") return oneOffResponse({ events: [] });
+      return oneOffResponse({}, 404);
+    }
+    console.warn(error.message);
+    return oneOffResponse({}, 503);
+  }
+}
+
+async function seasonPublicArchive(params) {
+  const mode = params.seasonArchive;
+  const year = params.year;
+  if (!archiveYear(year) || !["overview", "stage"].includes(mode) ||
+      (mode === "stage" && !archiveId(params.stage))) return oneOffResponse({}, 400);
+  if (mode === "overview" && year === "2026") return oneOffResponse({ overview: historical2026 }, 200, 900);
+  const path = mode === "overview" ? `/seasonArchives/${year}` :
+    `/seasonResults/${year}/stages/${encodeURIComponent(params.stage)}`;
+  const cell = row => publicFields(row || {}, ["stageDocId", "stageId", "place", "points", "absent"]);
+  const score = row => ({
+    ...publicFields(row, ["team", "teamId", "place", "finalPlace", "seasonPoints", "totalWeight", "bigFish", "bigFishStage"]),
+    ...(Array.isArray(row.stages) ? { stages: row.stages.map(cell) } : {}),
+    ...(Array.isArray(row.regularCells) ? { regularCells: row.regularCells.map(cell) } : {}),
+    ...(row.final ? { final: cell(row.final) } : {})
+  });
+  try {
+    const doc = await request(path);
+    const data = decodeFields(doc.fields);
+    if (mode === "overview") {
+      if (data.status !== "archived" || data.publicOverview?.version !== 1 ||
+          !Array.isArray(data.ranking) || !Array.isArray(data.outsideFinal) ||
+          !Array.isArray(data.stages)) return oneOffResponse({}, 404);
+      return oneOffResponse({ overview: {
+        ...publicFields(data, ["seasonYear", "status", "hasFinal", "stagesCount", "finalistsCount"]),
+        publicOverview: publicFields(data.publicOverview, ["version", "totalWeight", "totalCount", "carpCount", "amurCount"]),
+        stages: data.stages.map(row => publicFields(row, ["stageDocId", "stageId", "type", "isFinal", "number", "title", "teamsCount", "totalWeight", "bigFish", "totalCount"])),
+        ranking: data.ranking.map(score),
+        outsideFinal: data.outsideFinal.map(score),
+        podium: (Array.isArray(data.podium) ? data.podium : []).map(row =>
+          publicFields(row, ["place", "team", "teamId", "points", "totalWeight", "bigFish"])),
+        bigFish: {
+          weight: data.bigFish?.weight,
+          winners: (Array.isArray(data.bigFish?.winners) ? data.bigFish.winners : []).map(row =>
+            publicFields(row, ["team", "teamId", "stage"]))
+        },
+        allParticipantsBigFish: (Array.isArray(data.allParticipantsBigFish) ? data.allParticipantsBigFish : []).map(score)
+      } }, 200, 900);
+    }
+    if (!Array.isArray(data.standings)) return oneOffResponse({}, 404);
+    return oneOffResponse({ stage: {
+      ...publicFields(data, ["stageId", "title", "stageName", "isFinal", "lakeId"]),
+      standings: data.standings.map(row => ({
+        ...publicFields(row, ["team", "teamName", "zone", "sector", "zonePlace", "totalCount",
+          "totalWeight", "bigFish", "lakeSectorNumber"]),
+        ...Object.fromEntries(Array.from({ length: 6 }, (_, index) => "w" + (index + 1))
+          .filter(key => row[key] && typeof row[key] === "object")
+          .map(key => [key, publicFields(row[key], ["c", "w", "count", "weight"])]))
+      }))
+    } }, 200, 900);
+  } catch (error) {
+    return oneOffResponse({}, error.status === 404 ? 404 : 503);
+  }
+}
+
+async function archiveIndex() {
+  const documents = {};
+  try {
+    await Promise.all(Object.entries({
+      seasonRating: ["seasonYear", "archived", "archivedStages"],
+      seasonArchives: ["seasonYear", "status", "stagesCount", "stages", "publicOverview.version"]
+    }).map(async ([collection, mask]) => {
+      let pageToken;
+      do {
+        const query = new URLSearchParams({ pageSize: "100" });
+        mask.forEach(field => query.append("mask.fieldPaths", field));
+        if (pageToken) query.set("pageToken", pageToken);
+        const page = await request(`/${collection}?${query}`);
+        for (const doc of page.documents || []) {
+          const data = decodeFields(doc.fields);
+          documents[doc.name.split("/documents/")[1]] = collection === "seasonRating"
+            ? { ...publicFields(data, ["seasonYear", "archived"]),
+                archivedStages: (Array.isArray(data.archivedStages) ? data.archivedStages : []).map(() => null) }
+            : { ...publicFields(data, ["seasonYear", "status"]),
+                stagesCount: data.stagesCount || (Array.isArray(data.stages) ? data.stages.length : 0),
+                ...(data.publicOverview?.version === 1 || (doc.name.endsWith("/seasonArchives/2026") && data.status === "archived")
+                  ? { publicOverview: { version: 1 } } : {}) };
+        }
+        pageToken = page.nextPageToken;
+      } while (pageToken);
+    }));
+    return oneOffResponse({ documents, limited: false }, 200, 60);
+  } catch (error) {
+    return oneOffResponse({}, 503);
+  }
+}
+
+async function sectorSnapshot(lake) {
+  if (lake !== "lelehivka") return oneOffResponse({}, 400);
+  try {
+    const doc = await request("/stageResults/__sector_snapshot_lelehivka_v1");
+    const data = decodeFields(doc.fields);
+    if (data.status !== "ready" || typeof data.body !== "string" || data.body.length > 850000) {
+      return oneOffResponse({}, 404);
+    }
+    const snapshot = JSON.parse(data.body);
+    if (snapshot.schema !== 1 || snapshot.lake !== lake || !Array.isArray(snapshot.history) ||
+        !Array.isArray(snapshot.unlinkedTeamStarts) || !Array.isArray(snapshot.tournaments) || !snapshot.periods?.all) {
+      return oneOffResponse({}, 404);
+    }
+    return oneOffResponse({ snapshot }, 200, 60);
+  } catch (error) {
+    return oneOffResponse({}, error.status === 404 ? 404 : 503);
+  }
+}
+
 exports.handler = async event => {
   if (event.httpMethod !== "GET") return { statusCode: 405, headers: { Allow: "GET" } };
+  const params = event.queryStringParameters || {};
+  if (Object.hasOwn(params, "sectorSnapshot")) return sectorSnapshot(params.sectorSnapshot);
+  if (params.archiveIndex === "1") return archiveIndex();
+  if (Object.hasOwn(params, "oneOff")) return oneOffArchive(params);
+  if (Object.hasOwn(params, "seasonArchive")) return seasonPublicArchive(params);
   try {
     if (!cached || Date.now() - cached.at >= ttl * 1000) {
       refresh ||= build().then(data => {

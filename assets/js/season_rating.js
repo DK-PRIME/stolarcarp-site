@@ -5026,7 +5026,7 @@
   // CLOSE WORKING RATING
   // =========================================================
 
-  async function closeWorkingRating() {
+  async function closeWorkingRating(verifiedArchive) {
     setArchiveStatus(
       `Архів перевірено. Закриваємо seasonRating/${SEASON_YEAR}…`,
       "working"
@@ -5047,7 +5047,20 @@
      * seasonResults НЕ чіпаємо.
      */
 
-    await ratingRef.set(
+    const catalogRef = currentDb.collection("stageResults").doc("__season_archive_catalog_v1");
+    await currentDb.runTransaction(async tx => {
+      const catalogSnap = await tx.get(catalogRef);
+      const years = { ...(catalogSnap.data()?.years || {}) };
+      const entry = years[SEASON_YEAR] || {};
+      const stages = Array.isArray(entry.stages) && entry.stages.length ? entry.stages :
+        (verifiedArchive.stages || []).map(stage => ({
+          id: stage.stageDocId, stageId: stage.stageId, title: stage.title,
+          isFinal: stage.isFinal === true, teamsCount: num(stage.teamsCount),
+          totalWeight: num(stage.totalWeight), maxBigFish: num(stage.bigFish)
+        }));
+      years[SEASON_YEAR] = { stages, closed: true, readyOverview: verifiedArchive.publicOverview?.version === 1 };
+      tx.set(catalogRef, { kind: "season-archive-catalog-v1", years });
+      tx.set(ratingRef,
       {
         seasonYear:
           SEASON_YEAR,
@@ -5098,7 +5111,8 @@
         merge:
           false
       }
-    );
+      );
+    });
 
     const verify =
       await ratingRef.get();
@@ -5723,7 +5737,7 @@
           "⏳ Закриваємо рейтинг…";
       }
 
-      await closeWorkingRating();
+      await closeWorkingRating(verifiedArchive);
 
       /*
        * І ще раз після закриття rating

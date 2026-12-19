@@ -35,18 +35,21 @@
   const fastOverview = !sectorsOnly && params.get("snapshot") === "1"
     ? await seasonRead("overview").then(result => result.overview).catch(() => null) : null;
 
+  const fastStageList = !sectorsOnly && params.get("snapshot") === "stages"
+    ? await seasonRead("yearStages").then(result => result.stages).catch(() => null) : null;
+
   const lakeParam = params.get("lake") || "lelehivka";
   const lakePreset = sectorsOnly && lakeParam === "lelehivka" && params.get("lakeSnapshot") === "1"
     ? await fetch("/.netlify/functions/public-archive?sectorSnapshot=lelehivka")
         .then(async response => response.ok ? (await response.json()).snapshot : null)
         .catch(() => null)
     : null;
-  const db = fastOverview || lakePreset ? null : await window.scPublicArchive().catch(error => {
+  const db = fastOverview || fastStageList || lakePreset ? null : await window.scPublicArchive().catch(error => {
     console.warn("[Archive] Public snapshot:", error);
     return null;
   });
 
-  if (!db && !fastOverview && !lakePreset) {
+  if (!db && !fastOverview && !fastStageList && !lakePreset) {
     if (msg) {
       msg.textContent = "Публічний архів тимчасово недоступний.";
       msg.className = "err";
@@ -71,7 +74,7 @@
   zonesWrap?.addEventListener("click", async event => {
     const button = event.target.closest("[data-physical-sector]");
     if (!button) return;
-    if (fastOverview && historyRoot && !sectorHistory) {
+    if ((fastOverview || fastStageList) && historyRoot && !sectorHistory) {
       try {
         const historyDb = await window.scPublicArchive();
         sectorHistory ||= window.scSectorHistory?.create({ root: historyRoot, db: historyDb, year: seasonYear });
@@ -79,7 +82,7 @@
         console.warn("[Archive] Sector history:", error);
       }
     }
-    if (fastOverview && visibleStage) sectorHistory?.setStages([visibleStage]);
+    if ((fastOverview || fastStageList) && visibleStage) sectorHistory?.setStages([visibleStage]);
     sectorHistory?.open(Number(button.dataset.physicalSector));
   });
 
@@ -2562,6 +2565,12 @@
           summary: { ...meta, maxBigFish: meta.bigFish },
           sortValue: (meta.isFinal || meta.type === "final") ? 999999 : num(meta.number)
         })).sort((a, b) => a.sortValue - b.sortValue);
+      } else if (fastStageList) {
+        stages = fastStageList.map(meta => ({
+          id: meta.id, title: meta.title || meta.stageId,
+          isFinal: meta.isFinal === true, summary: meta,
+          sortValue: meta.isFinal ? 999999 : stageNumber(meta.stageId) || 0
+        })).sort((a, b) => a.sortValue - b.sortValue);
       } else {
       await loadArchive();
 
@@ -2879,7 +2888,7 @@
 
               if (!item) return;
               const requestId = ++selectedStageRequest;
-              if (fastOverview && !item.data) {
+              if ((fastOverview || fastStageList) && !item.data) {
                 button.disabled = true;
                 try {
                   item.data = (await seasonRead("stage", item.id)).stage;
@@ -2971,7 +2980,7 @@
       }
     });
 
-    const savedPhysical = fastOverview ? new Map(rows.flatMap(row => {
+    const savedPhysical = (fastOverview || fastStageList) ? new Map(rows.flatMap(row => {
       const number = Number(row.lakeSectorNumber);
       return Number.isInteger(number) && number > 0 ? [[row, number]] : [];
     })) : null;
@@ -2994,7 +3003,7 @@
         );
     }
 
-    if (!fastOverview && sectorHistory && zonesWrap) {
+    if (!fastOverview && !fastStageList && sectorHistory && zonesWrap) {
       sectorHistory.getNumbers(item.id).then(numbers => {
         if (!numbers?.size || visibleStage !== item) return;
         zonesWrap.innerHTML = Object.entries(zones).map(([zone, zoneRows]) =>

@@ -3898,10 +3898,29 @@
       );
 
       await db.runTransaction(async tx => {
-        const [archived, latest] = await Promise.all([tx.get(archiveRef), tx.get(stageRef)]);
+        const catalogRef = db.collection("stageResults").doc("__season_archive_catalog_v1");
+        const [archived, latest, catalogSnap] = await Promise.all([
+          tx.get(archiveRef), tx.get(stageRef), tx.get(catalogRef)
+        ]);
         if (archived.data()?.archiveWriteId !== writeId || latest.data()?.archiveWriteId !== writeId) {
           throw new Error("Інший адміністратор оновив архів цього етапу.");
         }
+        const savedStage = archived.data();
+        const savedSummary = savedStage.summary || {};
+        const years = { ...(catalogSnap.data()?.years || {}) };
+        const yearEntry = years[seasonYear] || {};
+        const stages = (Array.isArray(yearEntry.stages) ? yearEntry.stages : [])
+          .filter(stage => stage?.id && stage.id !== stageDocId);
+        stages.push({
+          id: stageDocId, stageId: stageKey,
+          title: savedStage.stageName || stageDocId,
+          isFinal: savedStage.isFinal === true,
+          teamsCount: num(savedSummary.teamsCount ?? savedStage.standings?.length),
+          totalWeight: num(savedSummary.totalWeight),
+          maxBigFish: num(savedSummary.maxBigFish)
+        });
+        years[seasonYear] = { ...yearEntry, stages };
+        tx.set(catalogRef, { kind: "season-archive-catalog-v1", years });
         tx.set(archiveRef, { cleanupReady: true }, { merge: true });
         tx.set(stageRef, {
           competitionType: "season",

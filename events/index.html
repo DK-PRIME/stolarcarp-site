@@ -859,29 +859,6 @@
     </div>
 
 
-    <!-- ==================================================
-         ПОТОЧНИЙ СЕЗОН
-         ================================================== -->
-
-    <div
-      id="currentSeasonWrap"
-      class="current-season-wrap"
-    ></div>
-
-
-    <div
-      id="currentSeasonEmpty"
-      class="archive-empty"
-      hidden
-    >
-      Поточного сезону поки немає.
-    </div>
-
-
-    <!-- ==================================================
-         ЗАВЕРШЕНІ СЕЗОНИ
-         ================================================== -->
-
     <section
       id="completedSeasons"
       class="completed-seasons"
@@ -889,7 +866,7 @@
     >
 
       <h2 class="completed-title">
-        Завершені сезони
+        Сезони
       </h2>
 
       <div
@@ -1011,16 +988,6 @@
     document.getElementById("oneOffArchive").hidden = false;
     document.title = "Разові змагання — STOLAR CARP";
   }
-
-  const currentWrap =
-    document.getElementById(
-      "currentSeasonWrap"
-    );
-
-  const currentEmpty =
-    document.getElementById(
-      "currentSeasonEmpty"
-    );
 
   const completedSection =
     document.getElementById(
@@ -1248,80 +1215,6 @@
      LOAD SEASON RATING
      ======================================================= */
 
-  async function loadRatings() {
-
-    try {
-
-      const snap =
-        await db
-          .collection("seasonRating")
-          .get();
-
-
-      snap.forEach(doc => {
-
-        const data =
-          doc.data() || {};
-
-        const year =
-          normalizeYear(
-            data.seasonYear ||
-            doc.id
-          );
-
-        const item =
-          ensureSeason(year);
-
-        if (!item) {
-          return;
-        }
-
-
-        item.hasRating =
-          true;
-
-
-        item.ratingArchived =
-          data.archived === true;
-
-
-        if (
-          Array.isArray(
-            data.archivedStages
-          )
-        ) {
-
-          item.stagesCount =
-            Math.max(
-              item.stagesCount,
-              data.archivedStages.length
-            );
-
-        }
-
-      });
-
-
-      return true;
-
-    } catch (error) {
-
-      console.warn(
-        "[Archive Index] seasonRating:",
-        error
-      );
-
-      return false;
-
-    }
-
-  }
-
-
-  /* =======================================================
-     LOAD ARCHIVES
-     ======================================================= */
-
   async function loadArchives() {
 
     try {
@@ -1354,6 +1247,7 @@
         item.hasArchive =
           true;
         item.hasPublicOverview = data.status === "archived" && data.publicOverview?.version === 1;
+        item.hasPublicStageIndex = data.publicStageIndex === true;
 
 
         const stages =
@@ -1397,169 +1291,9 @@
      LOAD ALL
      ======================================================= */
 
-  const loadResults =
-    await Promise.all([
-      loadRatings(),
-      loadArchives()
-    ]);
-
-
-  const readSucceeded =
-    loadResults.some(Boolean);
-
-
-  const allSeasons =
-    [
-      ...seasons.values()
-    ];
-
-
-  /* =======================================================
-     CURRENT SEASON
-     ======================================================= */
-
-  /*
-   * Поточний сезон:
-   *
-   * Є seasonRating/{year}
-   * і він ще НЕ archived.
-   *
-   * Якщо випадково є кілька —
-   * показуємо найновіший.
-   */
-
-  const currentSeasons =
-    allSeasons
-      .filter(item =>
-        item.hasRating &&
-        !item.ratingArchived &&
-        !item.hasArchive
-      )
-      .sort(
-        (a, b) =>
-          Number(b.year) -
-          Number(a.year)
-      );
-
-
-  const currentSeason =
-    currentSeasons[0] ||
-    null;
-
-
-  /* =======================================================
-     ARCHIVED SEASONS
-     ======================================================= */
-
-  /*
-   * Завершений сезон показуємо
-   * тільки коли реально існує:
-   *
-   * seasonArchives/{year}
-   */
-
-  const archivedSeasons =
-    allSeasons
-      .filter(
-        item =>
-          item.hasArchive === true
-      )
-      .sort(
-        (a, b) =>
-          Number(b.year) -
-          Number(a.year)
-      );
-
-
-  /* =======================================================
-     CURRENT RENDER
-     ======================================================= */
-
-  if (currentSeason) {
-
-    currentEmpty.hidden =
-      true;
-
-
-    currentWrap.innerHTML = `
-      <a
-        class="season-card"
-        href="season.html?year=${encodeURIComponent(
-          currentSeason.year
-        )}"
-      >
-
-        <div class="season-top">
-
-          <div class="season-status-row">
-
-            <div class="season-label">
-              STOLAR CARP
-            </div>
-
-            <div class="season-badge">
-              Поточний сезон
-            </div>
-
-          </div>
-
-
-          <div class="season-year">
-            Сезон ${esc(
-              currentSeason.year
-            )}
-          </div>
-
-
-          <div class="season-desc">
-            Результати етапів
-            поточного сезону.
-          </div>
-
-
-          ${
-            currentSeason.stagesCount > 0
-              ? `
-                <div class="season-stats">
-
-                  <span class="season-stat">
-                    Етапів:
-                    <strong>
-                      ${esc(
-                        currentSeason.stagesCount
-                      )}
-                    </strong>
-                  </span>
-
-                </div>
-              `
-              : ""
-          }
-
-        </div>
-
-
-        <div class="season-btn">
-          Відкрити сезон →
-        </div>
-
-      </a>
-    `;
-
-  } else {
-
-    currentWrap.innerHTML =
-      "";
-
-    currentEmpty.hidden =
-      false;
-
-  }
-
-
-  /* =======================================================
-     ARCHIVED RENDER
-     ======================================================= */
+  const readSucceeded = await loadArchives();
+  const archivedSeasons = [...seasons.values()].filter(item => item.hasArchive)
+    .sort((a, b) => Number(b.year) - Number(a.year));
 
   if (
     archivedSeasons.length
@@ -1577,7 +1311,7 @@
               class="completed-season"
               href="season.html?year=${encodeURIComponent(
                 item.year
-              )}${item.hasPublicOverview ? "&amp;snapshot=1" : ""}"
+              )}${item.hasPublicOverview ? "&amp;snapshot=1" : item.hasPublicStageIndex ? "&amp;snapshot=stages" : ""}"
               aria-label="Відкрити сезон ${esc(
                 item.year
               )}"
@@ -1608,38 +1342,8 @@
      ======================================================= */
 
   if (status) {
-
-    if (
-      currentSeason
-    ) {
-
-      status.textContent =
-        "Поточних сезонів: 1";
-
-      status.className =
-        "archive-status is-ok";
-
-    } else if (
-      archivedSeasons.length
-    ) {
-
-      status.textContent = "";
-      status.hidden = true;
-
-    } else {
-
-      status.textContent =
-        readSucceeded
-          ? "Сезонів поки немає."
-          : "Не вдалося прочитати сезони.";
-
-      status.className =
-        readSucceeded
-          ? "archive-status"
-          : "archive-status is-error";
-
-    }
-
+    status.hidden = archivedSeasons.length > 0;
+    status.textContent = readSucceeded ? "Збережених сезонів поки немає." : "Не вдалося прочитати сезони.";
   }
 
 })();

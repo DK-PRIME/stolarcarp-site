@@ -271,8 +271,19 @@ async function oneOffArchive(params) {
 async function seasonPublicArchive(params) {
   const mode = params.seasonArchive;
   const year = params.year;
-  if (!archiveYear(year) || !["overview", "stage"].includes(mode) ||
+  if (!archiveYear(year) || !["overview", "stage", "yearStages"].includes(mode) ||
       (mode === "stage" && !archiveId(params.stage))) return oneOffResponse({}, 400);
+  if (mode === "yearStages") {
+    try {
+      const entry = (await readSeasonCatalog())[year];
+      if (!Array.isArray(entry?.stages)) return oneOffResponse({}, 404);
+      const stages = entry.stages.filter(row => archiveId(row?.id)).map(row =>
+        publicFields(row, ["id", "stageId", "title", "isFinal", "teamsCount", "totalWeight", "maxBigFish"]));
+      return oneOffResponse({ stages }, 200, 60);
+    } catch (error) {
+      return oneOffResponse({}, 503);
+    }
+  }
   if (mode === "overview" && year === "2026") return oneOffResponse({ overview: historical2026 }, 200, 900);
   const path = mode === "overview" ? `/seasonArchives/${year}` :
     `/seasonResults/${year}/stages/${encodeURIComponent(params.stage)}`;
@@ -322,32 +333,33 @@ async function seasonPublicArchive(params) {
   }
 }
 
-async function archiveIndex() {
-  const documents = {};
+async function readSeasonCatalog() {
   try {
-    await Promise.all(Object.entries({
-      seasonRating: ["seasonYear", "archived", "archivedStages"],
-      seasonArchives: ["seasonYear", "status", "stagesCount", "stages", "publicOverview.version"]
-    }).map(async ([collection, mask]) => {
-      let pageToken;
-      do {
-        const query = new URLSearchParams({ pageSize: "100" });
-        mask.forEach(field => query.append("mask.fieldPaths", field));
-        if (pageToken) query.set("pageToken", pageToken);
-        const page = await request(`/${collection}?${query}`);
-        for (const doc of page.documents || []) {
-          const data = decodeFields(doc.fields);
-          documents[doc.name.split("/documents/")[1]] = collection === "seasonRating"
-            ? { ...publicFields(data, ["seasonYear", "archived"]),
-                archivedStages: (Array.isArray(data.archivedStages) ? data.archivedStages : []).map(() => null) }
-            : { ...publicFields(data, ["seasonYear", "status"]),
-                stagesCount: data.stagesCount || (Array.isArray(data.stages) ? data.stages.length : 0),
-                ...(data.publicOverview?.version === 1 || (doc.name.endsWith("/seasonArchives/2026") && data.status === "archived")
-                  ? { publicOverview: { version: 1 } } : {}) };
-        }
-        pageToken = page.nextPageToken;
-      } while (pageToken);
-    }));
+    const doc = await request("/stageResults/__season_archive_catalog_v1");
+    const data = decodeFields(doc.fields);
+    if (data.kind !== "season-archive-catalog-v1" || !data.years || typeof data.years !== "object") {
+      throw new Error("Invalid season catalog");
+    }
+    return data.years;
+  } catch (error) {
+    if (error.status === 404) return {};
+    throw error;
+  }
+}
+
+async function archiveIndex() {
+  try {
+    const years = await readSeasonCatalog();
+    const documents = { "seasonArchives/2026": { seasonYear: "2026", status: "archived", publicOverview: { version: 1 } } };
+    for (const [year, entry] of Object.entries(years)) {
+      if (!archiveYear(year) || year === "2026" || !Array.isArray(entry?.stages) || !entry.stages.length) continue;
+      documents[`seasonArchives/${year}`] = {
+        seasonYear: year, status: entry.closed ? "archived" : "stages",
+        stagesCount: entry.stages.length,
+        ...(entry.readyOverview ? { publicOverview: { version: 1 } } : {}),
+        ...(!entry.closed ? { publicStageIndex: true } : {})
+      };
+    }
     return oneOffResponse({ documents, limited: false }, 200, 60);
   } catch (error) {
     return oneOffResponse({}, 503);

@@ -418,7 +418,7 @@
       place: place === null ? null : Math.trunc(place * 100) / 100 };
   }
 
-  function create({ root, db, year, preset }) {
+  function create({ root, db, year }) {
     const buttons = new Map();
     const stageSectors = new Map();
     const history = [];
@@ -488,7 +488,7 @@
     let selected = sectorNumber(new URLSearchParams(location.search).get("sector")) || 1;
     let pending = false;
     let started = false;
-    let limited = Boolean(preset?.limited ?? db?.limited);
+    let limited = Boolean(db.limited);
     let selectedYear = year;
     let discovering = false;
     const yearSelect = root.querySelector("#sectorHistoryYear");
@@ -727,8 +727,7 @@
         button.setAttribute("aria-pressed", String(button.dataset.speciesType === activeSpecies));
       }
       if (!speciesRankingCache.has(activeSpecies)) {
-        speciesRankingCache.set(activeSpecies,
-          preset?.periods?.[selectedYear || "all"]?.bySpecies?.[activeSpecies] ?? calculateSpeciesRanking(entries, activeSpecies));
+        speciesRankingCache.set(activeSpecies, calculateSpeciesRanking(entries, activeSpecies));
       }
       const rows = speciesRankingCache.get(activeSpecies);
       const leaders = rows.filter(row => row.known > 0 && row.catches > 0)
@@ -771,8 +770,7 @@
         mapList.hidden = !sectorNumbers.length;
         if (sectorNumbers.length && !buttons.has(selected)) selected = sectorNumbers[0];
       }
-      const savedRanking = preset?.periods?.[selectedYear || "all"]?.standard;
-      stats = savedRanking ? savedRanking.map(row => ({ ...row })) : sectorNumbers.map(number => ({
+      stats = sectorNumbers.map(number => ({
         number, ...summarize(entries.filter(entry => entry.number === number))
       })).filter(stat => stat.count > 0);
       coverage.textContent = tournaments.length
@@ -781,7 +779,7 @@
       tourList.hidden = !tournaments.length;
       tourList.querySelector("ul").replaceChildren(...tournaments.map(entry =>
         element("li", `${entry.year} · ${entry.title}`)));
-      const ranked = (savedRanking ? [] : stats).filter(stat => stat.rating !== null)
+      const ranked = stats.filter(stat => stat.rating !== null)
         .sort((a, b) => b.rating - a.rating || a.number - b.number);
       ranked.forEach((stat, index) => {
         stat.rank = stat.rating === ranked[index - 1]?.rating ? ranked[index - 1].rank : index + 1;
@@ -1043,49 +1041,11 @@
       if (root.open && seasonStages) load();
     });
 
-    function renderFullHistory(initialYear) {
-        refreshLakes();
-        const available = new Set(["2026", ...[...discovered.values()].map(entry => entry.year)]);
-        for (const option of [...yearSelect.options].slice(2)) option.remove();
-        for (const entry of [...available].sort().reverse()) {
-          if (entry === "2026") continue;
-          const option = element("option", entry);
-          option.value = entry;
-          yearSelect.append(option);
-        }
-        const chooseYear = value => {
-          selectedYear = available.has(value) ? value : "";
-          yearSelect.value = selectedYear;
-          updateRanking();
-          render();
-        };
-        renderTeamPerformance([...history, ...unlinkedTeamStarts]);
-        root.querySelector(".team-performance").hidden = false;
-        chooseYear(initialYear);
-        yearSelect.disabled = false;
-        yearSelect.addEventListener("change", () => {
-          chooseYear(yearSelect.value);
-          const url = new URL(location.href);
-          if (selectedYear) url.searchParams.set("year", selectedYear);
-          else url.searchParams.delete("year");
-          window.history.replaceState(null, "", url);
-        });
-    }
-
     return {
       async loadAllYears(initialYear) {
         discovering = true;
         root.open = true;
         coverage.textContent = "Завантажую статистику…";
-
-        if (preset) {
-          const hydrate = entry => ({ ...entry, date: asDate(entry.date) });
-          history.push(...preset.history.map(hydrate));
-          unlinkedTeamStarts.push(...preset.unlinkedTeamStarts.map(hydrate));
-          preset.tournaments.forEach((entry, index) => discovered.set("saved:" + index, entry));
-          renderFullHistory(initialYear);
-          return;
-        }
 
         const years = new Set(["2026"]);
         if (initialYear) years.add(initialYear);
@@ -1122,7 +1082,32 @@
           else limited = true;
         }
 
-        renderFullHistory(initialYear);
+        refreshLakes();
+        const available = new Set(["2026", ...[...discovered.values()].map(entry => entry.year)]);
+        for (const option of [...yearSelect.options].slice(2)) option.remove();
+        for (const entry of [...available].sort().reverse()) {
+          if (entry === "2026") continue;
+          const option = element("option", entry);
+          option.value = entry;
+          yearSelect.append(option);
+        }
+        const chooseYear = value => {
+          selectedYear = available.has(value) ? value : "";
+          yearSelect.value = selectedYear;
+          updateRanking();
+          render();
+        };
+        renderTeamPerformance([...history, ...unlinkedTeamStarts]);
+        root.querySelector(".team-performance").hidden = false;
+        chooseYear(initialYear);
+        yearSelect.disabled = false;
+        yearSelect.addEventListener("change", () => {
+          chooseYear(yearSelect.value);
+          const url = new URL(location.href);
+          if (selectedYear) url.searchParams.set("year", selectedYear);
+          else url.searchParams.delete("year");
+          window.history.replaceState(null, "", url);
+        });
       },
       setStages(stages) {
         seasonStages = stages;

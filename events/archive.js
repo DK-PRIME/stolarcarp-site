@@ -18,35 +18,25 @@
 
   injectCss();
 
-  const params =
-    new URLSearchParams(window.location.search);
+  try {
+    if (window.scReady) {
+      await window.scReady;
+    }
+  } catch (error) {
+    if (msg) {
+      msg.textContent =
+        "Firebase не ініціалізувався: " + error.message;
+      msg.className = "err";
+    }
+    return;
+  }
 
-  const yearParam = params.get("year");
-  const seasonYear = /^(19|20)\d{2}$/.test(yearParam ?? "") ? yearParam : "2026";
-  const sectorsOnly = params.get("view") === "sectors";
-
-  const seasonRead = async (mode, stage) => {
-    const query = new URLSearchParams({ seasonArchive: mode, year: seasonYear });
-    if (stage) query.set("stage", stage);
-    const response = await fetch("/.netlify/functions/public-archive?" + query);
-    if (!response.ok) throw new Error("Архів тимчасово недоступний.");
-    return response.json();
-  };
-  const fastOverview = !sectorsOnly && params.get("snapshot") === "1"
-    ? await seasonRead("overview").then(result => result.overview).catch(() => null) : null;
-
-  const lakeParam = params.get("lake") || "lelehivka";
-  const lakePreset = sectorsOnly && lakeParam === "lelehivka" && params.get("lakeSnapshot") === "1"
-    ? await fetch("/.netlify/functions/public-archive?sectorSnapshot=lelehivka")
-        .then(async response => response.ok ? (await response.json()).snapshot : null)
-        .catch(() => null)
-    : null;
-  const db = fastOverview || lakePreset ? null : await window.scPublicArchive().catch(error => {
+  const db = await window.scPublicArchive().catch(error => {
     console.warn("[Archive] Public snapshot:", error);
     return null;
   });
 
-  if (!db && !fastOverview && !lakePreset) {
+  if (!db) {
     if (msg) {
       msg.textContent = "Публічний архів тимчасово недоступний.";
       msg.className = "err";
@@ -59,35 +49,32 @@
     return;
   }
 
+  const params =
+    new URLSearchParams(window.location.search);
+
+  const yearParam = params.get("year");
+  const seasonYear = /^(19|20)\d{2}$/.test(yearParam ?? "") ? yearParam : "2026";
+  const sectorsOnly = params.get("view") === "sectors";
+
   const historyRoot = $("sectorHistory");
-  let sectorHistory = (db || lakePreset) && historyRoot && window.scSectorHistory?.create({
-    root: historyRoot, db, year: seasonYear, preset: lakePreset
+  const sectorHistory = historyRoot && window.scSectorHistory?.create({
+    root: historyRoot, db, year: seasonYear
   });
   if (sectorsOnly) {
     await sectorHistory?.loadAllYears(yearParam ? seasonYear : "");
     return;
   }
 
-  zonesWrap?.addEventListener("click", async event => {
+  zonesWrap?.addEventListener("click", event => {
     const button = event.target.closest("[data-physical-sector]");
-    if (!button) return;
-    if (fastOverview && historyRoot && !sectorHistory) {
-      try {
-        const historyDb = await window.scPublicArchive();
-        sectorHistory ||= window.scSectorHistory?.create({ root: historyRoot, db: historyDb, year: seasonYear });
-      } catch (error) {
-        console.warn("[Archive] Sector history:", error);
-      }
-    }
-    if (fastOverview && visibleStage) sectorHistory?.setStages([visibleStage]);
-    sectorHistory?.open(Number(button.dataset.physicalSector));
+    if (button) sectorHistory?.open(Number(button.dataset.physicalSector));
   });
 
   const FINALISTS_COUNT = 18;
   const BEST_COUNT_FOR_FINAL = 2;
   const ABSENT_REGULAR_POINTS = 8;
 
-  let archiveDocument = fastOverview || null;
+  let archiveDocument = null;
   let stages = [];
   let fullRanking = [];
 
@@ -1413,7 +1400,6 @@
   }
 
   function buildFullRanking() {
-    if (Array.isArray(archiveDocument?.displayRanking)) return archiveDocument.displayRanking;
     const archivedRanking =
       Array.isArray(
         archiveDocument?.ranking
@@ -2544,7 +2530,6 @@
     }
   }
 
-  let selectedStageRequest = 0;
   async function loadStages() {
     try {
       if (msg) {
@@ -2555,14 +2540,6 @@
           "muted";
       }
 
-      if (fastOverview) {
-        stages = fastOverview.stages.map(meta => ({
-          id: meta.stageDocId, title: meta.title || meta.stageId,
-          isFinal: meta.isFinal || meta.type === "final",
-          summary: { ...meta, maxBigFish: meta.bigFish },
-          sortValue: (meta.isFinal || meta.type === "final") ? 999999 : num(meta.number)
-        })).sort((a, b) => a.sortValue - b.sortValue);
-      } else {
       await loadArchive();
 
       const snap =
@@ -2703,7 +2680,6 @@
           b.sortValue
       );
 
-      }
       sectorHistory?.setStages(stages);
       renderArchiveSnapshot();
 
@@ -2727,7 +2703,7 @@
       if (msg) {
         if (archiveDocument) {
           const seasonStats =
-            fastOverview?.publicOverview || calculateSeasonStats();
+            calculateSeasonStats();
 
           msg.innerHTML = `
             <div class="archive-season-status">
@@ -2869,7 +2845,7 @@
         .forEach(button => {
           button.addEventListener(
             "click",
-            async () => {
+            () => {
               const item =
                 stages.find(
                   stage =>
@@ -2877,20 +2853,9 @@
                     button.dataset.stage
                 );
 
-              if (!item) return;
-              const requestId = ++selectedStageRequest;
-              if (fastOverview && !item.data) {
-                button.disabled = true;
-                try {
-                  item.data = (await seasonRead("stage", item.id)).stage;
-                } catch (error) {
-                  if (msg && requestId === selectedStageRequest) msg.textContent = error.message;
-                  return;
-                } finally {
-                  button.disabled = false;
-                }
+              if (item) {
+                renderStage(item);
               }
-              if (requestId === selectedStageRequest) renderStage(item);
             }
           );
         });
@@ -2971,30 +2936,23 @@
       }
     });
 
-    const savedPhysical = fastOverview ? new Map(rows.flatMap(row => {
-      const number = Number(row.lakeSectorNumber);
-      return Number.isInteger(number) && number > 0 ? [[row, number]] : [];
-    })) : null;
     if (zonesWrap) {
       zonesWrap.innerHTML =
         renderZone(
           "A",
-          zones.A,
-          savedPhysical
+          zones.A
         ) +
         renderZone(
           "B",
-          zones.B,
-          savedPhysical
+          zones.B
         ) +
         renderZone(
           "C",
-          zones.C,
-          savedPhysical
+          zones.C
         );
     }
 
-    if (!fastOverview && sectorHistory && zonesWrap) {
+    if (sectorHistory && zonesWrap) {
       sectorHistory.getNumbers(item.id).then(numbers => {
         if (!numbers?.size || visibleStage !== item) return;
         zonesWrap.innerHTML = Object.entries(zones).map(([zone, zoneRows]) =>

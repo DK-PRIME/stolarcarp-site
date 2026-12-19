@@ -985,7 +985,7 @@
      ====================================================== -->
 
 <script src="/assets/js/public-read-cache.js?v=1"></script>
-  <script src="/assets/js/public-archive.js?v=2"></script>
+  <script src="/assets/js/public-archive.js?v=20261219-index1"></script>
 <script>
 
 (async function () {
@@ -1181,7 +1181,7 @@
 
 
   const db =
-    await window.scPublicArchive().catch(error => {
+    await window.scPublicArchive("index").catch(error => {
       console.warn("[Archive Index] Public snapshot:", error);
       return null;
     });
@@ -1353,6 +1353,7 @@
 
         item.hasArchive =
           true;
+        item.hasPublicOverview = data.status === "archived" && data.publicOverview?.version === 1;
 
 
         const stages =
@@ -1576,7 +1577,7 @@
               class="completed-season"
               href="season.html?year=${encodeURIComponent(
                 item.year
-              )}"
+              )}${item.hasPublicOverview ? "&amp;snapshot=1" : ""}"
               aria-label="Відкрити сезон ${esc(
                 item.year
               )}"

@@ -498,6 +498,14 @@
   function normalizeSectorMap(data, context) {
     const bindings = new Map();
     const occupiedPhysical = new Map();
+    const venue = utils.norm(context.lakeId).toLowerCase();
+    const mapVenue = utils.norm(data.lakeId || data.waterbodyId || data.waterId).toLowerCase();
+    const isBounty = venue === "bounty" || mapVenue === "bounty";
+    if (isBounty && (venue !== "bounty" || mapVenue !== "bounty" || data.status !== "ready")) {
+      throw new Error("Для етапу Баунті спочатку збережи готову карту цієї водойми.");
+    }
+    const unavailable = new Set(isBounty && Array.isArray(data.emptyLakeSectors)
+      ? data.emptyLakeSectors.map(physicalSectorNumber) : []);
 
     let invalid = false;
 
@@ -505,7 +513,11 @@
       const key = utils.normalizeDrawKey(drawKey);
       const number = physicalSectorNumber(physicalNumber);
 
-      if (!key || !number) return;
+      if (!key || !number || unavailable.has(number)) return;
+      if (isBounty && number > 37) {
+        invalid = true;
+        return;
+      }
 
       if (
         bindings.has(key) &&
@@ -691,6 +703,13 @@
 
     if (!year) {
       state.sectorMapLoading = false;
+      if (utils.norm(lakeId).toLowerCase() === "bounty") {
+        state.availableSectors = [];
+        state.sectorMapError = "Для карти Баунті потрібен рік етапу.";
+        utils.setMsg(state.sectorMapError, false);
+        filters.apply();
+        return;
+      }
 
       utils.setMsg(
         "Рік змагання не визначено. " +
@@ -716,6 +735,9 @@
       }
 
       if (!snap.exists) {
+        if (utils.norm(lakeId).toLowerCase() === "bounty") {
+          throw new Error("Для Баунті спочатку збережи розстановку у «Картах секторів».");
+        }
         state.sectorMap = null;
 
         state.availableSectors = [
@@ -1056,7 +1078,7 @@
         (eventLabel ? ` — ${eventLabel}` : "");
       const value = `${compId}||${stageKey}`;
       const lakeId = utils.norm(
-        event?.lakeId || event?.waterbodyId || event?.waterId ||
+        event?.lakeId || event?.lake?.id || event?.waterbodyId || event?.waterId ||
         competition.lakeId || competition.waterbodyId ||
         competition.waterId || competition.lake?.id || ""
       );

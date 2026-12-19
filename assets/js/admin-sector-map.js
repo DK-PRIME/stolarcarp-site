@@ -10,7 +10,6 @@
   const VERSION = "2.2";
   const OWNER_UID = "5Dt6fN64c3aWACYV1WacxV2BHDl2";
   const LAKE_ID = "lelehivka";
-  const MAX_LAKE_SECTOR = 26;
   const MAP_WIDTH = 1615;
   const MAP_HEIGHT = 974;
   const MIN_ZOOM = 1;
@@ -24,7 +23,7 @@
     HISTORY: "history"
   });
 
-  const POINTS = [
+  const LELEHIVKA_POINTS = [
     [1, 84.54, 13.14], [2, 80.24, 13.58],
     [3, 74.78, 14.03], [4, 70.30, 14.32],
     [5, 65.73, 14.32], [6, 60.98, 14.62],
@@ -40,7 +39,27 @@
     [25, 76.93, 82.00], [26, 81.50, 81.85]
   ];
 
-  const VALID_SECTORS = new Set(POINTS.map(point => point[0]));
+  const MAPS = Object.freeze({
+    lelehivka: { name: "Лелехівка", width: MAP_WIDTH, height: MAP_HEIGHT,
+      src: "https://carpibook.com/media/lakes/maps/lelehivka_copy.png", points: LELEHIVKA_POINTS },
+    bounty: { name: "Баунті", width: 1724, height: 912, src: "/assets/maps/bounty.webp",
+      points: [
+        [1, 336, 147], [2, 401.27, 146.07], [3, 466.54, 145.15], [4, 531.54, 139.49],
+        [5, 596.56, 133.96], [6, 661.75, 130.67], [7, 727.01, 130], [8, 792.29, 130],
+        [9, 857.56, 129.89], [10, 922.84, 129.51], [11, 988.11, 129.13], [12, 1053.38, 128.28],
+        [13, 1118.65, 127.19], [14, 1183.92, 126.1], [15, 1249.19, 125.26], [16, 1314.46, 124.44],
+        [17, 1379.73, 124.31], [18, 1445, 125], [19, 1642, 628], [20, 1568.99, 640.83],
+        [21, 1494.85, 644.95], [22, 1420.74, 649.59], [23, 1346.81, 656.29], [24, 1273.48, 667.98],
+        [25, 1200.29, 680.52], [26, 1126.53, 688.68], [27, 1052.46, 693.92], [28, 978.4, 699.05],
+        [29, 904.84, 709.22], [30, 831.04, 717.38], [31, 757.38, 726.71], [32, 683.85, 737.08],
+        [33, 610.36, 747.74], [34, 536.81, 757.84], [35, 462.8, 763.94], [36, 389.05, 772.5],
+        [37, 315, 778]
+      ].map(([id, x, y]) => [id, x / 17.24, y / 9.12]) }
+  });
+  const mapFor = id => Object.hasOwn(MAPS, id) ? MAPS[id] : null;
+  const activeMap = () => mapFor(S.current?.lakeId) || MAPS[LAKE_ID];
+  const sectorSet = map => new Set(map.points.map(point => point[0]));
+  const supportsSector = number => activeMap().points.some(point => point[0] === number);
   const $ = id => document.getElementById(id);
   const txt = value => String(value ?? "").trim();
 
@@ -162,7 +181,7 @@
     };
   }
 
-  function normalizeAssignment(value) {
+  function normalizeAssignment(value, validSectors) {
     if (!value || typeof value !== "object") return null;
 
     const sector = positiveInteger(
@@ -176,7 +195,7 @@
       value.sector ?? value.drawSector ?? value.drawKey
     );
 
-    return VALID_SECTORS.has(sector) && slot
+    return validSectors.has(sector) && slot
       ? assignmentFor(sector, slot)
       : null;
   }
@@ -543,7 +562,22 @@
       );
     }
 
-    $("lakeSector").innerHTML = POINTS
+  }
+
+  function renderLakeBase() {
+    const map = activeMap();
+    const image = $("lakeImage");
+    if (image.getAttribute("src") !== map.src) {
+      setHidden("imageError", true);
+      image.src = map.src;
+    }
+    image.alt = `Карта водойми «${map.name}»`;
+    image.width = map.width;
+    image.height = map.height;
+    $("mapCanvas").dataset.venue = S.current?.lakeId || LAKE_ID;
+    $("mapCanvas").dataset.pinTouched = "false";
+    $("mapCanvas").style.aspectRatio = `${map.width} / ${map.height}`;
+    $("lakeSector").innerHTML = map.points
       .map(([sector]) => `
         <option value="${sector}">
           Сектор озера №${sector}
@@ -656,7 +690,7 @@
 
     const options = S.stages.map(stage => `
       <option value="${esc(stage.id)}">
-        ${esc(stage.title)}
+        ${esc(stage.title)}${S.mode !== MODE.HISTORY ? " · " + esc(mapFor(stage.lakeId)?.name) : ""}
       </option>
     `).join("");
 
@@ -840,7 +874,8 @@
         competitionId: doc.id,
         stageKey,
         year: competitionYear(data, event),
-        lakeId: txt(event.lakeId || data.lakeId || LAKE_ID),
+        lakeId: txt(event.lakeId || event.lake?.id || event.waterbodyId || event.waterId ||
+          data.lakeId || data.lake?.id || data.waterbodyId || data.waterId || LAKE_ID).toLowerCase(),
         format,
 
         entryType: txt(
@@ -861,8 +896,7 @@
       return snapshot.docs
         .flatMap(competitionStages)
         .filter(stage =>
-          stage.year === year &&
-          stage.lakeId === LAKE_ID
+          stage.year === year && mapFor(stage.lakeId)
         );
     }
 
@@ -892,7 +926,7 @@
 
         lakeId: txt(data.lakeId || LAKE_ID)
       };
-    }).filter(stage => stage.lakeId === LAKE_ID);
+    }).filter(stage => mode === MODE.HISTORY ? stage.lakeId === LAKE_ID : mapFor(stage.lakeId));
   }
 
   async function loadYear(mode = S.mode, value) {
@@ -941,6 +975,8 @@
 
     const mode = S.mode;
     const year = S.year;
+    const map = mode === MODE.HISTORY ? MAPS[LAKE_ID] : mapFor(stage.lakeId);
+    const validSectors = sectorSet(map);
 
     let data;
     let saved;
@@ -1009,7 +1045,7 @@
         }).find(item =>
           item.id === id &&
           item.year === year &&
-          item.lakeId === LAKE_ID
+          item.lakeId === stage.lakeId
         );
 
         if (!fresh) {
@@ -1038,7 +1074,7 @@
       saved &&
       (
         Number(saved.schemaVersion) !== 1 ||
-        saved.lakeId !== LAKE_ID
+        saved.lakeId !== stage.lakeId
       )
     ) {
       throw new Error(
@@ -1064,7 +1100,7 @@
 
     const assignments = (saved?.assignments || [])
       .map((item, index) => {
-        const normalized = normalizeAssignment(item);
+        const normalized = normalizeAssignment(item, validSectors);
 
         if (!normalized) {
           throw new Error(
@@ -1082,7 +1118,7 @@
     ];
 
     if (
-      empty.some(sector => !VALID_SECTORS.has(sector))
+      empty.some(sector => !validSectors.has(sector))
     ) {
       throw new Error(
         "Некоректний номер порожнього сектора."
@@ -1098,7 +1134,7 @@
         );
 
         if (
-          !VALID_SECTORS.has(sector) ||
+          !validSectors.has(sector) ||
           historicalRows[sector]
         ) {
           throw new Error(
@@ -1148,6 +1184,7 @@
 
     fillStageOptions(id);
     updateModeUI();
+    renderLakeBase();
     render();
     selectSector(1, true);
 
@@ -1229,7 +1266,7 @@
       );
 
       if (
-        !VALID_SECTORS.has(sector) ||
+        !supportsSector(sector) ||
         !slot ||
         slot.drawKey !== assignment.drawKey
       ) {
@@ -1424,10 +1461,10 @@
 
     setText(
       "selectedStageTitle",
-      `${S.year} · ${S.current.title}`
+      `${S.year} · ${S.current.title} · ${activeMap().name}`
     );
 
-    $("mapPins").innerHTML = POINTS
+    $("mapPins").innerHTML = activeMap().points
       .map(([sector, x, y]) => {
         const assignment = S.assignments.find(
           item => item.lakeSectorNumber === sector
@@ -1593,7 +1630,7 @@
 
     for (
       let number = 1;
-      number <= MAX_LAKE_SECTOR;
+      supportsSector(number);
       number++
     ) {
       if (!used.has(number)) return number;
@@ -1655,7 +1692,7 @@
   function selectSector(sector, force = false) {
     if (
       !S.current ||
-      !VALID_SECTORS.has(sector)
+      !supportsSector(sector)
     ) {
       return;
     }
@@ -1783,6 +1820,7 @@
   }
 
   function pickMapSector(sector) {
+    $("mapCanvas").dataset.pinTouched = "true";
     selectSector(sector);
     if (S.mode !== MODE.PREPARE || !S.quickZone || S.selected !== sector) return;
 
@@ -2090,6 +2128,7 @@
     S.revision = 1;
 
     fillHistoricalMeta(meta);
+    renderLakeBase();
     fillStageOptions(ref.id);
     updateModeUI();
     render();
@@ -2300,7 +2339,7 @@
       S.db.runTransaction(async transaction => {
         const source = await transaction.get(sourceRef);
         const snapshot = await transaction.get(ref);
-        const overviewRef = mode === MODE.ARCHIVE
+        const overviewRef = mode === MODE.ARCHIVE && current.lakeId === LAKE_ID
           ? S.db.collection("stageResults").doc("__sector_snapshot_lelehivka_v1") : null;
         const overviewSnap = overviewRef ? await transaction.get(overviewRef) : null;
 
@@ -2331,7 +2370,7 @@
           }).some(stage =>
             stage.id === current.id &&
             stage.year === year &&
-            stage.lakeId === LAKE_ID
+            stage.lakeId === current.lakeId
           );
 
           if (!exists) {
@@ -2358,7 +2397,7 @@
           old &&
           (
             Number(old.schemaVersion) !== 1 ||
-            old.lakeId !== LAKE_ID ||
+            old.lakeId !== current.lakeId ||
             txt(old.seasonYear) !== year ||
             old.stageDocId !== current.id
           )
@@ -2373,7 +2412,7 @@
 
         const payload = {
           schemaVersion: 1,
-          lakeId: LAKE_ID,
+          lakeId: current.lakeId,
           mapVersion: 1,
 
           seasonYear: year,
@@ -2625,8 +2664,23 @@
       `${viewport.clientWidth * S.zoom}px`;
 
     canvas.style.height = "auto";
-    canvas.style.aspectRatio =
-      `${MAP_WIDTH} / ${MAP_HEIGHT}`;
+    const map = activeMap();
+    canvas.style.aspectRatio = `${map.width} / ${map.height}`;
+
+    if (S.current?.lakeId === "bounty") {
+      const w = canvas.clientWidth;
+      const h = w * map.height / map.width;
+      let minSeparation = Infinity;
+      for (const [i, [, x, y]] of map.points.entries()) {
+        for (const [, xx, yy] of map.points.slice(i + 1)) {
+          minSeparation = Math.min(minSeparation, Math.hypot((x-xx)*w/100, (y-yy)*h/100));
+        }
+      }
+      const diameter = Math.max(8, Math.min(27, Math.floor(minSeparation - 1.25)));
+      canvas.style.setProperty("--bounty-pin", `${diameter}px`);
+      canvas.style.setProperty("--bounty-font", `${Math.max(7, Math.min(15, Math.round(diameter * .61)))}px`);
+      canvas.style.setProperty("--bounty-zone-font", `${Math.max(4, Math.min(8, Math.round(diameter * .37)))}px`);
+    }
 
     viewport.style.overflow =
       S.zoom > MIN_ZOOM ? "auto" : "hidden";
@@ -2793,6 +2847,7 @@
 
     on("lakeSector", "change", () => {
       edit(() => {
+        $("mapCanvas").dataset.pinTouched = "true";
         selectSector(Number($("lakeSector").value));
       });
     });

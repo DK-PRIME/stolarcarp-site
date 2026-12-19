@@ -1875,25 +1875,33 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
   pointer-events: none;
   overflow: hidden;
 }
+/* Each flake travels the full height of the hero, not back and forth. */
 .winter-hero .winter-snow i {
   position: absolute;
+  top: 0;
   left: var(--left);
-  top: var(--top);
   width: var(--size);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: #f0f7ff;
-  box-shadow: 0 0 3px #d2e6ff9c;
+  height: 100%;
   opacity: var(--alpha);
-  animation: winter-drift var(--time) ease-in-out infinite alternate;
+  animation: winter-snowfall var(--time) linear infinite;
   animation-delay: var(--delay);
 }
-@keyframes winter-drift {
-  from { transform: translate3d(-6px,-22px,0); }
-  to { transform: translate3d(9px,55px,0); }
+.winter-hero .winter-snow i::before {
+  content: "";
+  display: block;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  background: radial-gradient(circle, #fbfdff 20%, #ebf5ff 48%, #d5e8ff30 76%, transparent);
+}
+@keyframes winter-snowfall {
+  0% { transform: translate3d(0,-10px,0); }
+  30% { transform: translate3d(var(--sway),30%,0); }
+  65% { transform: translate3d(var(--drift),65%,0); }
+  100% { transform: translate3d(var(--sway),calc(100% + 8px),0); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .winter-hero .winter-snow i { animation: none !important; }
+  .winter-hero .winter-snow { display: none; }
 }
 .winter-hero .home-action::after {
   left: 8%;
@@ -2363,7 +2371,46 @@ html.sc-holiday body.home-page .main { padding-top: 0; }
 
   </section>
   </div>
-<template id="scHomeSnow"><span class="winter-snow" aria-hidden="true"><i style="--left:4.7%;--top:49.2%;--size:1.8px;--alpha:0.57;--time:8.7s;--delay:-1.8s"></i><i style="--left:88.8%;--top:54.1%;--size:2.3px;--alpha:0.45;--time:13.1s;--delay:-6.1s"></i><i style="--left:19.3%;--top:56.8%;--size:1.4px;--alpha:0.47;--time:8.8s;--delay:-6.5s"></i><i style="--left:85.3%;--top:77.3%;--size:2.1px;--alpha:0.50;--time:9.5s;--delay:-2.0s"></i><i style="--left:24.5%;--top:87.6%;--size:2.3px;--alpha:0.62;--time:11.6s;--delay:-0.6s"></i><i style="--left:82.8%;--top:54.2%;--size:1.5px;--alpha:0.41;--time:14.1s;--delay:-5.6s"></i><i style="--left:15.3%;--top:6.2%;--size:2.1px;--alpha:0.38;--time:11.0s;--delay:-3.2s"></i><i style="--left:88.5%;--top:48.9%;--size:1.2px;--alpha:0.43;--time:13.3s;--delay:-4.8s"></i><i style="--left:13.3%;--top:86.5%;--size:1.4px;--alpha:0.40;--time:14.5s;--delay:-3.8s"></i><i style="--left:86.9%;--top:6.3%;--size:1.4px;--alpha:0.29;--time:8.3s;--delay:-5.6s"></i><i style="--left:22.4%;--top:13.2%;--size:2.0px;--alpha:0.42;--time:11.4s;--delay:-1.8s"></i><i style="--left:95.4%;--top:60.4%;--size:1.7px;--alpha:0.42;--time:14.5s;--delay:-7.9s"></i><i style="--left:14.5%;--top:54.4%;--size:2.1px;--alpha:0.36;--time:13.6s;--delay:-4.0s"></i><i style="--left:86.0%;--top:83.6%;--size:1.7px;--alpha:0.35;--time:9.9s;--delay:-0.3s"></i><i style="--left:17.1%;--top:57.8%;--size:1.7px;--alpha:0.44;--time:11.4s;--delay:-7.4s"></i><i style="--left:81.0%;--top:47.7%;--size:1.8px;--alpha:0.55;--time:13.7s;--delay:-4.5s"></i><i style="--left:22.9%;--top:78.8%;--size:1.5px;--alpha:0.59;--time:8.7s;--delay:-5.5s"></i><i style="--left:93.1%;--top:50.4%;--size:1.7px;--alpha:0.61;--time:14.8s;--delay:-6.7s"></i><i style="--left:13.0%;--top:9.8%;--size:1.4px;--alpha:0.43;--time:8.7s;--delay:-6.0s"></i><i style="--left:84.5%;--top:44.4%;--size:1.0px;--alpha:0.24;--time:12.1s;--delay:-7.5s"></i><i style="--left:3.9%;--top:75.4%;--size:1.4px;--alpha:0.48;--time:13.3s;--delay:-7.7s"></i><i style="--left:90.4%;--top:61.2%;--size:1.2px;--alpha:0.36;--time:12.1s;--delay:-6.2s"></i><i style="--left:23.8%;--top:48.3%;--size:2.2px;--alpha:0.29;--time:9.6s;--delay:-4.7s"></i><i style="--left:97.0%;--top:82.8%;--size:1.8px;--alpha:0.27;--time:12.7s;--delay:-7.5s"></i><i style="--left:20.0%;--top:86.4%;--size:1.5px;--alpha:0.40;--time:13.7s;--delay:-4.2s"></i><i style="--left:79.5%;--top:5.3%;--size:1.2px;--alpha:0.58;--time:8.4s;--delay:-2.8s"></i><i style="--left:10.1%;--top:73.3%;--size:1.0px;--alpha:0.43;--time:10.3s;--delay:-2.4s"></i><i style="--left:82.5%;--top:14.9%;--size:2.5px;--alpha:0.46;--time:13.6s;--delay:-1.2s"></i><i style="--left:14.0%;--top:43.0%;--size:1.5px;--alpha:0.47;--time:12.7s;--delay:-0.6s"></i><i style="--left:84.2%;--top:21.6%;--size:2.5px;--alpha:0.26;--time:11.8s;--delay:-6.7s"></i></span></template>
+<template id="scHomeSnow">
+  <span class="winter-snow" aria-hidden="true">
+    <i style="--left:1.57%;--size:2.38px;--alpha:0.58;--time:19.17s;--delay:-12.62s;--sway:2.1px;--drift:4.1px"></i>
+    <i style="--left:4.39%;--size:2.87px;--alpha:0.65;--time:18.30s;--delay:-10.14s;--sway:8.9px;--drift:-5.0px"></i>
+    <i style="--left:6.94%;--size:1.17px;--alpha:0.30;--time:25.27s;--delay:-23.24s;--sway:3.1px;--drift:0.7px"></i>
+    <i style="--left:10.55%;--size:2.64px;--alpha:0.62;--time:15.84s;--delay:-15.61s;--sway:6.7px;--drift:-17.4px"></i>
+    <i style="--left:13.19%;--size:2.79px;--alpha:0.64;--time:16.51s;--delay:-10.04s;--sway:7.7px;--drift:-8.8px"></i>
+    <i style="--left:15.29%;--size:2.22px;--alpha:0.56;--time:18.17s;--delay:-14.72s;--sway:13.4px;--drift:-12.9px"></i>
+    <i style="--left:17.81%;--size:2.60px;--alpha:0.61;--time:17.25s;--delay:-13.72s;--sway:-13.5px;--drift:-1.4px"></i>
+    <i style="--left:20.30%;--size:1.50px;--alpha:0.42;--time:24.27s;--delay:-5.09s;--sway:5.3px;--drift:-18.9px"></i>
+    <i style="--left:23.09%;--size:1.93px;--alpha:0.51;--time:18.71s;--delay:-16.21s;--sway:-6.5px;--drift:-11.6px"></i>
+    <i style="--left:26.12%;--size:3.67px;--alpha:0.75;--time:13.83s;--delay:-3.69s;--sway:8.4px;--drift:-3.3px"></i>
+    <i style="--left:28.93%;--size:2.15px;--alpha:0.54;--time:18.33s;--delay:-13.02s;--sway:-6.8px;--drift:-12.8px"></i>
+    <i style="--left:31.27%;--size:1.36px;--alpha:0.38;--time:21.94s;--delay:-20.48s;--sway:-14.3px;--drift:-17.4px"></i>
+    <i style="--left:35.26%;--size:3.57px;--alpha:0.74;--time:12.84s;--delay:-9.96s;--sway:8.6px;--drift:-13.6px"></i>
+    <i style="--left:36.76%;--size:1.48px;--alpha:0.41;--time:21.34s;--delay:-7.19s;--sway:0.1px;--drift:-17.1px"></i>
+    <i style="--left:40.79%;--size:1.37px;--alpha:0.38;--time:23.06s;--delay:-17.06s;--sway:3.1px;--drift:14.1px"></i>
+    <i style="--left:43.78%;--size:2.07px;--alpha:0.53;--time:21.03s;--delay:-6.13s;--sway:-8.8px;--drift:15.4px"></i>
+    <i style="--left:44.92%;--size:2.49px;--alpha:0.60;--time:16.39s;--delay:-9.27s;--sway:10.0px;--drift:-10.8px"></i>
+    <i style="--left:49.12%;--size:2.30px;--alpha:0.57;--time:17.63s;--delay:-3.96s;--sway:2.3px;--drift:-18.1px"></i>
+    <i style="--left:50.55%;--size:2.16px;--alpha:0.55;--time:20.99s;--delay:-19.08s;--sway:-6.3px;--drift:-15.3px"></i>
+    <i style="--left:53.61%;--size:1.40px;--alpha:0.39;--time:24.04s;--delay:-17.35s;--sway:-8.7px;--drift:17.3px"></i>
+    <i style="--left:56.97%;--size:2.16px;--alpha:0.55;--time:20.55s;--delay:-15.51s;--sway:-7.3px;--drift:5.5px"></i>
+    <i style="--left:60.21%;--size:2.76px;--alpha:0.64;--time:17.97s;--delay:-13.35s;--sway:-10.6px;--drift:-18.9px"></i>
+    <i style="--left:61.57%;--size:2.37px;--alpha:0.58;--time:18.38s;--delay:-14.98s;--sway:4.6px;--drift:10.0px"></i>
+    <i style="--left:65.88%;--size:2.38px;--alpha:0.58;--time:17.85s;--delay:-16.44s;--sway:-9.3px;--drift:16.2px"></i>
+    <i style="--left:67.46%;--size:3.35px;--alpha:0.71;--time:15.49s;--delay:-15.27s;--sway:-10.7px;--drift:-4.7px"></i>
+    <i style="--left:70.44%;--size:2.25px;--alpha:0.56;--time:18.46s;--delay:-4.13s;--sway:8.2px;--drift:-13.9px"></i>
+    <i style="--left:73.64%;--size:2.76px;--alpha:0.64;--time:18.55s;--delay:-9.43s;--sway:-14.8px;--drift:16.9px"></i>
+    <i style="--left:76.30%;--size:3.17px;--alpha:0.69;--time:15.56s;--delay:-14.19s;--sway:4.7px;--drift:-18.9px"></i>
+    <i style="--left:79.03%;--size:1.26px;--alpha:0.35;--time:25.87s;--delay:-14.89s;--sway:2.9px;--drift:-20.4px"></i>
+    <i style="--left:81.18%;--size:2.28px;--alpha:0.56;--time:19.27s;--delay:-5.93s;--sway:-8.6px;--drift:-21.7px"></i>
+    <i style="--left:83.93%;--size:1.82px;--alpha:0.48;--time:21.26s;--delay:-20.48s;--sway:-4.4px;--drift:-19.6px"></i>
+    <i style="--left:87.11%;--size:3.31px;--alpha:0.71;--time:14.39s;--delay:-10.39s;--sway:-7.5px;--drift:16.0px"></i>
+    <i style="--left:90.28%;--size:2.66px;--alpha:0.62;--time:15.90s;--delay:-5.44s;--sway:8.1px;--drift:-15.0px"></i>
+    <i style="--left:92.49%;--size:2.19px;--alpha:0.55;--time:19.82s;--delay:-12.70s;--sway:-9.8px;--drift:9.7px"></i>
+    <i style="--left:95.67%;--size:1.27px;--alpha:0.35;--time:24.13s;--delay:-19.09s;--sway:13.6px;--drift:-4.0px"></i>
+    <i style="--left:99.52%;--size:2.87px;--alpha:0.65;--time:17.11s;--delay:-12.32s;--sway:8.0px;--drift:8.5px"></i>
+  </span>
+</template>
   <script>window.scHomeAppearanceBoot?.mount();</script>
 
   <!-- =======================================================

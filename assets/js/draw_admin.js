@@ -421,7 +421,7 @@
     const number = Number(text);
 
     return Number.isSafeInteger(number) &&
-      number >= 1 &&
+      number >= 0 &&
       number <= 1000
       ? number
       : null;
@@ -495,16 +495,20 @@
     );
   }
 
+  const preparedVenueSectorLimit = Object.freeze({ bounty:37, trofeina_dolyna:20 });
+  const preparedVenueLimit = key => Object.hasOwn(preparedVenueSectorLimit, key) ? preparedVenueSectorLimit[key] : 0;
+
   function normalizeSectorMap(data, context) {
     const bindings = new Map();
     const occupiedPhysical = new Map();
     const venue = utils.norm(context.lakeId).toLowerCase();
     const mapVenue = utils.norm(data.lakeId || data.waterbodyId || data.waterId).toLowerCase();
-    const isBounty = venue === "bounty" || mapVenue === "bounty";
-    if (isBounty && (venue !== "bounty" || mapVenue !== "bounty" || data.status !== "ready")) {
-      throw new Error("Для етапу Баунті спочатку збережи готову карту цієї водойми.");
+    const limit = preparedVenueLimit(venue);
+    const isPreparedVenue = limit || preparedVenueLimit(mapVenue);
+    if (isPreparedVenue && (!limit || venue !== mapVenue || data.status !== "ready")) {
+      throw new Error("Спочатку збережи готову карту водойми саме для цього етапу.");
     }
-    const unavailable = new Set(isBounty && Array.isArray(data.emptyLakeSectors)
+    const unavailable = new Set(isPreparedVenue && Array.isArray(data.emptyLakeSectors)
       ? data.emptyLakeSectors.map(physicalSectorNumber) : []);
 
     let invalid = false;
@@ -513,8 +517,8 @@
       const key = utils.normalizeDrawKey(drawKey);
       const number = physicalSectorNumber(physicalNumber);
 
-      if (!key || !number || unavailable.has(number)) return;
-      if (isBounty && number > 37) {
+      if (!key || number === null || unavailable.has(number)) return;
+      if ((number === 0 && venue !== "trofeina_dolyna") || (limit && number > limit)) {
         invalid = true;
         return;
       }
@@ -595,7 +599,7 @@
             return;
           }
 
-          if (keyIsPhysical) {
+          if (keyIsPhysical !== null) {
             add(
               drawKeyFromMapRow(value),
               keyIsPhysical
@@ -703,9 +707,9 @@
 
     if (!year) {
       state.sectorMapLoading = false;
-      if (utils.norm(lakeId).toLowerCase() === "bounty") {
+      if (preparedVenueLimit(utils.norm(lakeId).toLowerCase())) {
         state.availableSectors = [];
-        state.sectorMapError = "Для карти Баунті потрібен рік етапу.";
+        state.sectorMapError = "Для карти водойми потрібен рік етапу.";
         utils.setMsg(state.sectorMapError, false);
         filters.apply();
         return;
@@ -735,8 +739,8 @@
       }
 
       if (!snap.exists) {
-        if (utils.norm(lakeId).toLowerCase() === "bounty") {
-          throw new Error("Для Баунті спочатку збережи розстановку у «Картах секторів».");
+        if (preparedVenueLimit(utils.norm(lakeId).toLowerCase())) {
+          throw new Error("Спочатку збережи розстановку для цього етапу у «Картах секторів».");
         }
         state.sectorMap = null;
 

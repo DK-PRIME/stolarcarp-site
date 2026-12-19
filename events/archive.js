@@ -77,6 +77,14 @@
   zonesWrap?.addEventListener("click", async event => {
     const button = event.target.closest("[data-physical-sector]");
     if (!button) return;
+    if (button.dataset.lake === "trofeina_dolyna") {
+      const dest = new URL(location.href);
+      dest.searchParams.set("view", "sectors");
+      dest.searchParams.set("lake", button.dataset.lake);
+      dest.searchParams.set("sector", button.dataset.physicalSector);
+      location.assign(dest);
+      return;
+    }
     if ((fastOverview || fastStageList) && historyRoot && !sectorHistory) {
       try {
         const historyDb = await window.scPublicArchive();
@@ -2984,8 +2992,10 @@
     });
 
     const savedPhysical = (fastOverview || fastStageList) ? new Map(rows.flatMap(row => {
-      const number = Number(row.lakeSectorNumber);
-      return Number.isInteger(number) && number > 0 ? [[row, number]] : [];
+      const raw = row.lakeSectorNumber;
+      const number = raw === null || raw === undefined || typeof raw === "boolean" || !String(raw).trim() ? NaN : Number(raw);
+      const lake = row.lakeId || item.data?.lakeId;
+      return Number.isInteger(number) && (number > 0 || (number === 0 && lake === "trofeina_dolyna")) ? [[row, number]] : [];
     })) : null;
     if (zonesWrap) {
       zonesWrap.innerHTML =
@@ -3112,6 +3122,7 @@
                   ${physicalSectors?.has(row) ? `
                     <button class="sector-result-link" type="button"
                       data-physical-sector="${physicalSectors.get(row)}"
+                      data-lake="${esc(row.lakeId || visibleStage?.data?.lakeId || "")}"
                       aria-label="Історія сектора №${physicalSectors.get(row)}">
                       №${physicalSectors.get(row)}
                     </button>` : ""}

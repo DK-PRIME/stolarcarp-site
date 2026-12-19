@@ -67,9 +67,10 @@
   }
 
   const clean = value => String(value ?? "").trim();
-  const sectorNumber = value => {
+  const sectorNumber = (value, allowZero = false) => {
+    if (typeof value === "boolean" || !clean(value)) return null;
     const number = Number(clean(value));
-    return Number.isInteger(number) && number >= 1 && number <= 9999
+    return Number.isInteger(number) && number >= (allowZero ? 0 : 1) && number <= 9999
       ? number : null;
   };
   const weightFormat = new Intl.NumberFormat("uk-UA", { maximumFractionDigits: 3 });
@@ -149,7 +150,7 @@
       if (!key || !name || entry.row.entryType === "solo") return [];
       if (!teams.has(key)) teams.set(key, { name, total: new Set(), hard: [], medium: [], strong: [], overall: [], results: new Map() });
       teams.get(key).total.add(entry.tournament);
-      return entry.number && weight !== null && entry.average > 0
+      return entry.number != null && weight !== null && entry.average > 0
         ? [{ ...entry, key, name, ratio: weight / entry.average }]
         : [];
     });
@@ -162,7 +163,7 @@
 
     const byYear = new Map();
     for (const entry of entries) {
-      if (!entry.number) continue;
+      if (entry.number == null) continue;
       if (!byYear.has(entry.year)) byYear.set(entry.year, new Map());
       const sectors = byYear.get(entry.year);
       if (!sectors.has(entry.number)) sectors.set(entry.number, []);
@@ -675,6 +676,7 @@
     const unlinkedTeamStarts = [];
     const lakeParam = new URLSearchParams(location.search).get("lake") || "";
     const lake = /^[a-z0-9][a-z0-9_-]{0,79}$/i.test(lakeParam) ? lakeParam : defaultLake;
+    const physicalSector = value => sectorNumber(value, lake === "trofeina_dolyna");
     const lakeSelect = root.querySelector("#sectorHistoryLake");
     const lakeTitle = root.querySelector(".sector-view-title");
     const lakeSummary = root.querySelector("#sector-history");
@@ -735,7 +737,7 @@
         (item.key || item.stageId || item.id || `stage-${index + 1}`) === data.stageId);
       return start(event) || (events.length <= 1 ? start(competition) : null);
     }
-    let selected = sectorNumber(new URLSearchParams(location.search).get("sector")) || 1;
+    let selected = physicalSector(new URLSearchParams(location.search).get("sector")) ?? (lake === "trofeina_dolyna" ? 0 : 1);
     let pending = false;
     let started = false;
     let limited = Boolean(preset?.limited ?? db?.limited);
@@ -749,7 +751,7 @@
       url.searchParams.set("lakeSnapshot", "0");
       if (selectedYear) url.searchParams.set("year", selectedYear);
       else url.searchParams.delete("year");
-      if (number) url.searchParams.set("sector", number);
+      if (number != null) url.searchParams.set("sector", number);
       location.assign(url);
     };
     const period = () => selectedYear ? `за ${selectedYear} рік` : "за всі роки";
@@ -905,7 +907,7 @@
         const list = element("ul");
         const tierNames = { strong: "сильний", medium: "середній", hard: "складний" };
         for (const start of team.results) {
-          const sector = start.number ? `Сектор ${start.number} · ${tierNames[start.tier] || "без групи"}` : "Сектор невідомий";
+          const sector = start.number != null ? `Сектор ${start.number} · ${tierNames[start.tier] || "без групи"}` : "Сектор невідомий";
           const result = element("li", `${start.year} · ${start.title} · ${sector} · Місце в зоні: ${start.place ?? "—"}`);
           const expected = start.usedFieldAverage ? "Середній улов змагання" : "Очікувано";
           result.append(element("small", `Улов: ${formatMetric(start.weight)} кг · ${expected}: ${formatMetric(start.expected)} кг · ${formatMetric(start.score, percent)}`));
@@ -1186,7 +1188,7 @@
 
       const mapping = new Map();
       const empty = new Set();
-      if (rows.some(row => row && (!sectorNumber(row.lakeSectorNumber) ||
+      if (rows.some(row => row && (physicalSector(row.lakeSectorNumber) === null ||
           !(row.lakeId || stageLake)))) {
         const mapPath = `sectorMaps/${year}/stages/${item.id}`;
         try {
@@ -1196,12 +1198,12 @@
               data.sourcePath === `seasonResults/${year}/stages/${item.id}` &&
               Array.isArray(data.assignments) &&
               data.sourceSignature === await fingerprint(rows)) {
-            for (const number of data.emptyLakeSectors || []) empty.add(sectorNumber(number));
+            for (const number of data.emptyLakeSectors || []) empty.add(physicalSector(number));
             for (const assignment of data.assignments) {
               if (!assignment) continue;
               const key = drawKey(assignment);
-              const number = sectorNumber(assignment.lakeSectorNumber);
-              if (key && number) mapping.set(key, number);
+              const number = physicalSector(assignment.lakeSectorNumber);
+              if (key && number !== null) mapping.set(key, number);
             }
           }
         } catch (error) {
@@ -1219,17 +1221,17 @@
       const wasAbsent = row => isFinal2026 && row && drawKey(row) === "C5";
       const fieldAverage = tournamentAverage(rows.filter(row =>
         !wasAbsent(row) &&
-        !empty.has(sectorNumber(row?.lakeSectorNumber) || mapping.get(row && drawKey(row)))
+        !empty.has(physicalSector(row?.lakeSectorNumber) ?? mapping.get(row && drawKey(row)))
       ));
       const places = zonePlaces(rows.filter(row => !wasAbsent(row) &&
-        !empty.has(sectorNumber(row?.lakeSectorNumber) || mapping.get(row && drawKey(row)))));
+        !empty.has(physicalSector(row?.lakeSectorNumber) ?? mapping.get(row && drawKey(row)))));
       const byPhysicalSector = new Map();
       for (const row of rows) {
         if (!row || wasAbsent(row) || (row.lakeId && row.lakeId !== lake)) continue;
         const key = drawKey(row);
-        const number = ((row.lakeId || stageLake) === lake && sectorNumber(row.lakeSectorNumber))
-          || mapping.get(key);
-        if (!number || empty.has(number)) continue;
+        const number = ((row.lakeId || stageLake) === lake ? physicalSector(row.lakeSectorNumber) : null)
+          ?? mapping.get(key);
+        if (number == null || empty.has(number)) continue;
         if (byPhysicalSector.has(number)) {
           byPhysicalSector.set(number, null);
           continue;
@@ -1273,7 +1275,7 @@
         discovered.set(`season:${year}:${item.id}`, { year, title: stageTitle(item) });
         for (const row of rows) {
           if (!row || numbers.has(row) || wasAbsent(row) || (row.lakeId && row.lakeId !== lake)) continue;
-          const number = sectorNumber(row.lakeSectorNumber) || mapping.get(drawKey(row));
+          const number = physicalSector(row.lakeSectorNumber) ?? mapping.get(drawKey(row));
           if (!empty.has(number)) unlinkedTeamStarts.push({ row, year, title: stageTitle(item), average: fieldAverage, zonePlace: places.get(row), tournament: `season:${year}:${item.id}` });
         }
       }
@@ -1292,14 +1294,14 @@
         const usedRows = data.results.filter(row => row && !["empty", "absent", "unknown"].includes(row.participation));
         const multiples = new Map();
         for (const row of usedRows) {
-          const number = sectorNumber(row.lakeSectorNumber);
-          if (number) multiples.set(number, (multiples.get(number) || 0) + 1);
+          const number = physicalSector(row.lakeSectorNumber);
+          if (number !== null) multiples.set(number, (multiples.get(number) || 0) + 1);
         }
         const fieldAverage = tournamentAverage(usedRows);
         return usedRows.flatMap(row => {
-          const number = sectorNumber(row?.lakeSectorNumber);
-          if (row && !number) unlinkedTeamStarts.push({ row, year, title: data.title || "Історичне змагання", average: fieldAverage, zonePlace: metric(row.zonePlace), tournament: `history:${year}:${doc.id}` });
-          return number && multiples.get(number) === 1 ? [{
+          const number = physicalSector(row?.lakeSectorNumber);
+          if (row && number === null) unlinkedTeamStarts.push({ row, year, title: data.title || "Історичне змагання", average: fieldAverage, zonePlace: metric(row.zonePlace), tournament: `history:${year}:${doc.id}` });
+          return number !== null && multiples.get(number) === 1 ? [{
             number, row, key: drawKey(row),
             tournament: `history:${year}:${doc.id}`, year, average: fieldAverage,
             title: data.title || "Історичне змагання",

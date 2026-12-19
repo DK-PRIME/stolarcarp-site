@@ -109,7 +109,11 @@ async function build() {
       const stage = documents[`${stagesPath}/${id}`];
       if (stage.compId) competitions.add(stage.compId);
       if (!Array.isArray(stage.standings)) return;
-      if (stage.standings.every(row => row?.lakeSectorNumber && (row.lakeId || stage.lakeId))) return;
+      if (stage.standings.every(row => {
+        const lake = row?.lakeId || stage.lakeId;
+        const sector = row?.lakeSectorNumber;
+        return Boolean(lake && (sector || (lake === "trofeina_dolyna" && (sector === 0 || sector === "0"))));
+      })) return;
       store(await optional(() => request(`/sectorMaps/${year}/stages/${encodeURIComponent(id)}`)), data =>
         publicFields(data, ["lakeId", "status", "sourcePath", "sourceSignature", "emptyLakeSectors", "assignments"]));
     }));

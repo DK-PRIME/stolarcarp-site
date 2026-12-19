@@ -555,11 +555,12 @@
   // PHYSICAL LAKE SECTORS
   // =====================================================
 
-  function validLakeSectorNumber(value) {
+  function validLakeSectorNumber(value, lakeId) {
     if (
       value === null ||
       value === undefined ||
-      value === ""
+      typeof value === "boolean" ||
+      !norm(value)
     ) {
       return null;
     }
@@ -568,7 +569,7 @@
 
     if (
       !Number.isInteger(n) ||
-      n < 1 ||
+      n < (lakeId === "trofeina_dolyna" ? 0 : 1) ||
       n > 9999
     ) {
       return null;
@@ -578,7 +579,7 @@
   }
 
   function lakeSectorId(number) {
-    const n = validLakeSectorNumber(number);
+    const n = number === 0 ? 0 : validLakeSectorNumber(number);
 
     return n === null
       ? null
@@ -623,15 +624,6 @@
     const r = registration || {};
     const c = competition || {};
 
-    const number = validLakeSectorNumber(
-      firstDefined(
-        r.lakeSectorNumber,
-        r.physicalSectorNumber,
-        r.physicalSector,
-        r.lakeSector?.number
-      )
-    );
-
     const lakeId = normalizeLakeId(
       firstDefined(
         r.lakeId,
@@ -640,6 +632,15 @@
         c.lakeId,
         c.waterbodyId
       )
+    );
+
+    const number = validLakeSectorNumber(
+      firstDefined(
+        r.lakeSectorNumber,
+        r.physicalSectorNumber,
+        r.physicalSector,
+        r.lakeSector?.number
+      ), lakeId
     );
 
     return {
@@ -664,7 +665,7 @@
           ? String(a.lakeSectorId)
               .replace(/^sector-/, "")
           : ""
-      )
+      ), normalizeLakeId(a.lakeId || fallbackLakeId)
     );
 
     return {
@@ -846,7 +847,7 @@
 
   function lakeFields(entity) {
     const number = validLakeSectorNumber(
-      entity?.lakeSectorNumber
+      entity?.lakeSectorNumber, norm(entity?.lakeId)
     );
 
     return {
@@ -858,7 +859,7 @@
 
   function lakeSectorLabel(entity) {
     const number = validLakeSectorNumber(
-      entity?.lakeSectorNumber
+      entity?.lakeSectorNumber, norm(entity?.lakeId)
     );
 
     return number === null
@@ -872,7 +873,7 @@
     for (const row of rows) {
       const lakeId = norm(row.lakeId);
       const number = validLakeSectorNumber(
-        row.lakeSectorNumber
+        row.lakeSectorNumber, lakeId
       );
 
       if (!lakeId || number === null) {
@@ -1925,7 +1926,7 @@
 
         const physicalSector =
           validLakeSectorNumber(
-            team.lakeSectorNumber
+            team.lakeSectorNumber, team.lakeId
           );
 
         return `
@@ -3205,7 +3206,7 @@
     // A second mapping/registration round trip is needed only for legacy rows.
     if (venue.configured && rows.every(row =>
       recordedLake(row) === venue.configured &&
-      validLakeSectorNumber(row?.lakeSectorNumber) !== null)) {
+      validLakeSectorNumber(row?.lakeSectorNumber, venue.configured) !== null)) {
       return rows;
     }
 
@@ -3255,7 +3256,7 @@
         byDrawKey.get(drawKey) ||
         null;
 
-      const source = validLakeSectorNumber(row.lakeSectorNumber) !== null ? row : (registration || row);
+      const source = validLakeSectorNumber(row.lakeSectorNumber, row.lakeId || venue.configured) !== null ? row : (registration || row);
       const lake = resolveLakeSector(
         source,
         competition,

@@ -212,6 +212,16 @@
       user-select:none;
     }
 
+    .maps-canvas.map-framed { overflow:hidden; }
+    .maps-canvas.map-framed img {
+      position:absolute;
+      left:var(--map-frame-left);
+      top:var(--map-frame-top);
+      width:var(--map-frame-width);
+      height:var(--map-frame-height);
+      max-width:none;
+    }
+
     #mapPins {
       position:absolute;
       inset:0;
@@ -261,20 +271,20 @@
       box-shadow:0 0 0 2px #facc15;
     }
 
-    [data-venue="bounty"][data-pin-touched="false"] .map-pin[data-zone=""][aria-pressed="true"] {
+    :is([data-venue="bounty"], [data-venue="trofeina_dolyna"])[data-pin-touched="false"] .map-pin[data-zone=""][aria-pressed="true"] {
       border-color:#fff;
       box-shadow:0 1px 4px #000b;
     }
 
-    [data-venue="bounty"] .map-pin {
+    :is([data-venue="bounty"], [data-venue="trofeina_dolyna"]) .map-pin {
       box-sizing:border-box;
       width:var(--bounty-pin, 11px);
       height:var(--bounty-pin, 11px);
       font-size:var(--bounty-font, 8px);
       border-width:1px;
     }
-    [data-venue="bounty"] .map-pin small { font-size:var(--bounty-zone-font, 5px); }
-    [data-venue="bounty"] .map-pin[aria-pressed="true"] {
+    :is([data-venue="bounty"], [data-venue="trofeina_dolyna"]) .map-pin small { font-size:var(--bounty-zone-font, 5px); }
+    :is([data-venue="bounty"], [data-venue="trofeina_dolyna"]) .map-pin[aria-pressed="true"] {
       box-shadow:inset 0 0 0 1px #facc15;
     }
 
@@ -792,7 +802,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <script src="assets/js/firebase-init.js?v=20260813"></script>
-<script src="assets/js/admin-sector-map.js?v=20261219-stage-plan1"></script>
+<script src="assets/js/admin-sector-map.js?v=20261219-trophy-zero1"></script>
 
 </body>
 </html>

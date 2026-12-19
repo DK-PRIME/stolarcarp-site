@@ -54,7 +54,13 @@
         [29, 904.84, 709.22], [30, 831.04, 717.38], [31, 757.38, 726.71], [32, 683.85, 737.08],
         [33, 610.36, 747.74], [34, 536.81, 757.84], [35, 462.8, 763.94], [36, 389.05, 772.5],
         [37, 315, 778]
-      ].map(([id, x, y]) => [id, x / 17.24, y / 9.12]) }
+      ].map(([id, x, y]) => [id, x / 17.24, y / 9.12]) },
+    trofeina_dolyna: { name: "Трофейна долина", width: 1240, height: 455,
+      frame: { x:141, y:362, sourceWidth:1536, sourceHeight:1024 },
+      src: "/assets/maps/trofeina-dolyna.webp",
+      points: Array.from({length:21}, (_, index) => [index,
+        ((.146 + index * .0353) * 1536 - 141) / 12.4,
+        ((.718 + index * .00038) * 1024 - 362) / 4.55]) }
   });
   const mapFor = id => Object.hasOwn(MAPS, id) ? MAPS[id] : null;
   const activeMap = () => mapFor(S.current?.lakeId) || MAPS[LAKE_ID];
@@ -186,7 +192,7 @@
   function normalizeAssignment(value, validSectors) {
     if (!value || typeof value !== "object") return null;
 
-    const sector = positiveInteger(
+    const sector = num(
       value.lakeSectorNumber ??
       value.physicalSector ??
       value.lakeSector
@@ -575,9 +581,17 @@
       image.src = map.src;
     }
     image.alt = `Карта водойми «${map.name}»`;
-    image.width = map.width;
-    image.height = map.height;
-    $("mapCanvas").dataset.venue = S.current?.lakeId || LAKE_ID;
+    image.width = map.frame?.sourceWidth || map.width;
+    image.height = map.frame?.sourceHeight || map.height;
+    const canvas = $("mapCanvas");
+    canvas.dataset.venue = S.current?.lakeId || LAKE_ID;
+    canvas.classList.toggle("map-framed", Boolean(map.frame));
+    for (const [part, value] of Object.entries({
+      left: map.frame ? -map.frame.x / map.width : 0,
+      top: map.frame ? -map.frame.y / map.height : 0,
+      width: map.frame ? map.frame.sourceWidth / map.width : 1,
+      height: map.frame ? map.frame.sourceHeight / map.height : 1
+    })) canvas.style.setProperty(`--map-frame-${part}`, `${100 * value}%`);
     $("mapCanvas").dataset.pinTouched = "false";
     $("mapCanvas").style.aspectRatio = `${map.width} / ${map.height}`;
     $("lakeSector").innerHTML = map.points
@@ -1272,7 +1286,7 @@
     updateModeUI();
     renderLakeBase();
     render();
-    selectSector(1, true);
+    selectSector(activeMap().points[0][0], true);
 
     requestAnimationFrame(resetZoom);
 
@@ -2218,7 +2232,7 @@
     fillStageOptions(ref.id);
     updateModeUI();
     render();
-    selectSector(1, true);
+    selectSector(activeMap().points[0][0], true);
 
     requestAnimationFrame(resetZoom);
 
@@ -2753,7 +2767,7 @@
     const map = activeMap();
     canvas.style.aspectRatio = `${map.width} / ${map.height}`;
 
-    if (S.current?.lakeId === "bounty") {
+    if (S.current?.lakeId && S.current.lakeId !== LAKE_ID) {
       const w = canvas.clientWidth;
       const h = w * map.height / map.width;
       let minSeparation = Infinity;

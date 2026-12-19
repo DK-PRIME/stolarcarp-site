@@ -167,7 +167,8 @@ async function build() {
                 /^[\p{L}\p{N}][\p{L}\p{N} _-]{0,47}$/u.test(type) &&
                 Number.isInteger(value?.count) && value.count >= 0 &&
                 Number.isFinite(value?.weight) && value.weight >= 0
-                  ? [[type, { count: value.count, weight: value.weight }]] : []
+                  ? [[type, { count: value.count, weight: value.weight,
+                      ...(value.count > 0 && value.maxKg > 0 && value.maxKg <= value.weight && Number.isFinite(value.maxKg) ? { maxKg: value.maxKg } : {}) }]] : []
               )
             ) }
           : null;
@@ -374,11 +375,20 @@ async function sectorSnapshot(lake) {
     if (data.status !== "ready" || typeof data.body !== "string" || data.body.length > 850000) {
       return oneOffResponse({}, 404);
     }
-    const snapshot = JSON.parse(data.body);
-    if (snapshot.schema !== 1 || snapshot.lake !== lake || !Array.isArray(snapshot.history) ||
-        !Array.isArray(snapshot.unlinkedTeamStarts) || !Array.isArray(snapshot.tournaments) || !snapshot.periods?.all) {
+    const body = JSON.parse(data.body);
+    const snapshot = body?.seed === "lelehivka-2026-v1"
+      ? require("../../assets/data/lelehivka-baseline-2026-v1.json") : body;
+    if (snapshot.lake !== lake || !Array.isArray(snapshot.tournaments) || !snapshot.periods?.all) {
       return oneOffResponse({}, 404);
     }
+    if (snapshot.schema === 2) {
+      return oneOffResponse({ snapshot: {
+        schema: 2, lake, limited: snapshot.limited === true, periods: snapshot.periods,
+        tournaments: snapshot.tournaments.map(row => publicFields(row, ["year", "title"]))
+      } }, 200, 60);
+    }
+    if (snapshot.schema !== 1 || !Array.isArray(snapshot.history) ||
+        !Array.isArray(snapshot.unlinkedTeamStarts)) return oneOffResponse({}, 404);
     return oneOffResponse({ snapshot }, 200, 60);
   } catch (error) {
     return oneOffResponse({}, error.status === 404 ? 404 : 503);

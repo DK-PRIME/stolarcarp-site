@@ -3899,8 +3899,10 @@
 
       await db.runTransaction(async tx => {
         const catalogRef = db.collection("stageResults").doc("__season_archive_catalog_v1");
-        const [archived, latest, catalogSnap] = await Promise.all([
-          tx.get(archiveRef), tx.get(stageRef), tx.get(catalogRef)
+        const lakeRef = lakeId === "lelehivka"
+          ? db.collection("stageResults").doc(lakeArchiveSnapshotId) : null;
+        const [archived, latest, catalogSnap, lakeSnap] = await Promise.all([
+          tx.get(archiveRef), tx.get(stageRef), tx.get(catalogRef), lakeRef ? tx.get(lakeRef) : null
         ]);
         if (archived.data()?.archiveWriteId !== writeId || latest.data()?.archiveWriteId !== writeId) {
           throw new Error("Інший адміністратор оновив архів цього етапу.");
@@ -3921,6 +3923,12 @@
         });
         years[seasonYear] = { ...yearEntry, stages };
         tx.set(catalogRef, { kind: "season-archive-catalog-v1", years });
+        const eventData = findCompetitionEvent(info.data, stageKey) || {};
+        await refreshLelehivkaSnapshot(tx, lakeRef, lakeSnap, {
+          id: stageDocId, year: seasonYear, title: savedStage.stageName || stageDocId,
+          lake: lakeId, seasonal: true, rows: savedStage.standings,
+          date: eventData.startAt ?? eventData.startDate ?? eventData.schedule?.startAt
+        });
         tx.set(archiveRef, { cleanupReady: true }, { merge: true });
         tx.set(stageRef, {
           competitionType: "season",
@@ -4003,9 +4011,10 @@
           const type = recordedSpecies(item);
           const kg = fishKg(item);
           if (!type || kg <= 0) { complete = false; continue; }
-          const old = counts.get(type) || { count: 0, weight: 0 };
+          const old = counts.get(type) || { count: 0, weight: 0, maxKg: 0 };
           old.count++;
           old.weight += kg;
+          old.maxKg = Math.max(old.maxKg, kg);
           counts.set(type, old);
           typed++;
         }
@@ -4046,6 +4055,27 @@
       }
       if (page.docs.length < limit) return docs;
       cursor = page.docs[page.docs.length - 1];
+    }
+  }
+
+  const lakeArchiveSnapshotId = "__sector_snapshot_lelehivka_v1";
+
+  async function refreshLelehivkaSnapshot(tx, ref, snap, event) {
+    if (!ref || !snap?.exists || snap.data()?.status !== "ready") return;
+    try {
+      let before = JSON.parse(snap.data().body);
+      if (before?.seed === "lelehivka-2026-v1") {
+        const response = await fetch("/assets/data/lelehivka-baseline-2026-v1.json");
+        if (!response.ok) throw new Error("Lake baseline unavailable");
+        before = await response.json();
+      }
+      const after = window.scSectorHistory?.appendLelehivkaCompact(before, event);
+      const body = after ? JSON.stringify(after) : "";
+      if (!body || new TextEncoder().encode(body).length > 850000) throw new Error("Snapshot requires rebuild");
+      tx.set(ref, { status: "ready", body, updatedAt: timestamp() }, { merge: true });
+    } catch (error) {
+      console.warn("[Sector Archive] Snapshot update:", error.message);
+      tx.set(ref, { status: "stale", updatedAt: timestamp() }, { merge: true });
     }
   }
 
@@ -4130,7 +4160,16 @@
         const startDate = Number.isFinite(date.getTime()) ? date.toISOString() : null;
         const yearsRef = results.doc("__oneoff_archive_years_v1");
         const yearRef = results.doc("__oneoff_archive_" + year + "_v1");
-        const [yearsSnap, yearSnap] = await Promise.all([tx.get(yearsRef), tx.get(yearRef)]);
+        const lakeRef = lakeId === "lelehivka" ? results.doc(lakeArchiveSnapshotId) : null;
+        const [yearsSnap, yearSnap, lakeSnap] = await Promise.all([
+          tx.get(yearsRef), tx.get(yearRef), lakeRef ? tx.get(lakeRef) : null
+        ]);
+        const sectorSpecies = precomputeSectorSpecies(stageData, oneoffWeights);
+        const sectorRows = (Array.isArray(stageData.teams) ? stageData.teams : []).map((row, index) =>
+          sectorSpecies[index] ? { ...row, verifiedSpecies: sectorSpecies[index] } : row);
+        await refreshLelehivkaSnapshot(tx, lakeRef, lakeSnap, {
+          id: stageDocId, year, title, date: startDate, lake: lakeId, seasonal: false, rows: sectorRows
+        });
         const years = new Set((Array.isArray(yearsSnap.data()?.years) ? yearsSnap.data().years : [])
           .filter(value => /^(19|20)\d{2}$/.test(value)));
         years.add(year);
@@ -4142,7 +4181,7 @@
         tx.set(stageRef, {
           compId, stageId: stageKey, lakeId, seasonYear: year, competitionType: "oneoff",
           stageName: title, startAt, archived: true, isLive: false, isActive: false, archivedAt: timestamp(),
-          sectorSpecies: precomputeSectorSpecies(stageData, oneoffWeights),
+          sectorSpecies,
           retainedForSectorHistory: /^(19|20)\d{2}$/.test(configuredYear) && Boolean(lakeId),
           publicOneOffArchive: true
         }, { merge: true });

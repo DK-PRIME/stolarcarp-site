@@ -2300,6 +2300,9 @@
       S.db.runTransaction(async transaction => {
         const source = await transaction.get(sourceRef);
         const snapshot = await transaction.get(ref);
+        const overviewRef = mode === MODE.ARCHIVE
+          ? S.db.collection("stageResults").doc("__sector_snapshot_lelehivka_v1") : null;
+        const overviewSnap = overviewRef ? await transaction.get(overviewRef) : null;
 
         requireAccess();
 
@@ -2411,6 +2414,9 @@
           payload,
           { merge: true }
         );
+        if (overviewSnap?.data()?.status === "ready") {
+          transaction.set(overviewRef, { status: "stale", updatedAt: stamp }, { merge: true });
+        }
       })
     );
 
@@ -2497,6 +2503,8 @@
     await waitWrite(
       S.db.runTransaction(async transaction => {
         const snapshot = await transaction.get(ref);
+        const overviewRef = S.db.collection("stageResults").doc("__sector_snapshot_lelehivka_v1");
+        const overviewSnap = await transaction.get(overviewRef);
 
         requireAccess();
 
@@ -2528,6 +2536,9 @@
         }
 
         transaction.update(ref, payload);
+        if (overviewSnap.data()?.status === "ready") {
+          transaction.set(overviewRef, { status: "stale", updatedAt: serverTimestamp() }, { merge: true });
+        }
       })
     );
 

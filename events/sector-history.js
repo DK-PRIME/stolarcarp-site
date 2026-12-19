@@ -99,17 +99,18 @@
       : null;
   }
 
-  function summarize(entries) {
-    let pairedWeight = 0;
-    let pairedFish = 0;
-    for (const { row } of entries) {
-      const weight = metric(row.totalWeight ?? row.totalWeightKg);
-      const fish = metric(row.totalCount ?? row.fishCount);
-      if (weight > 0 && Number.isSafeInteger(fish) && fish > 0) {
-        pairedWeight += weight;
-        pairedFish += fish;
-      }
+  function addFishWeightSample(totals, weight, fish) {
+    if (Number.isSafeInteger(fish) && fish > 0 && weight > 0) {
+      totals.pairedWeight = (totals.pairedWeight || 0) + weight;
+      totals.pairedFish = (totals.pairedFish || 0) + fish;
     }
+  }
+
+  function averageFishWeight(totals) {
+    return totals.pairedFish > 0 ? totals.pairedWeight / totals.pairedFish : null;
+  }
+
+  function summarize(entries) {
     const count = entries.length;
     const weights = entries.map(({ row }) => metric(row.totalWeight ?? row.totalWeightKg));
     const comparable = entries.flatMap((entry, index) =>
@@ -120,11 +121,13 @@
     const places = known(entries.map(entry => entry.zonePlace ?? null)).filter(place => place > 0);
     const bigFish = known(entries.map(({ row }) => metric(row.bigFish ?? row.bigFishKg)));
     const prizes = places.filter(place => place <= 3).length;
+    const paired = {};
+    entries.forEach(({ row }, i) => addFishWeightSample(paired, weights[i], metric(row.totalCount ?? row.fishCount)));
     return {
       count,
       rating: sectorRating(comparable),
       weight: average(known(weights)),
-      averageFishWeight: pairedFish ? pairedWeight / pairedFish : null,
+      averageFishWeight: averageFishWeight(paired),
       fish: average(known(entries.map(({ row }) => metric(row.totalCount ?? row.fishCount)))),
       podium: places.length ? prizes / places.length : null,
       prizes,
@@ -429,6 +432,242 @@
       place: place === null ? null : Math.trunc(place * 100) / 100 };
   }
 
+  function calculateSpeciesRanking(entries, type) {
+    const sectors = new Map();
+    const fieldCounts = new Map();
+    const results = [];
+    for (const entry of entries) {
+      const count = cachedObservation(entry, type).exact[type];
+      if (!sectors.has(entry.number)) {
+        sectors.set(entry.number, { number: entry.number, used: 0, known: 0, catches: 0, fish: 0, entries: [], comparisons: [] });
+      }
+      const sector = sectors.get(entry.number);
+      sector.used++;
+      sector.entries.push(entry);
+      if (count === null) continue;
+      if (!fieldCounts.has(entry.tournament)) fieldCounts.set(entry.tournament, []);
+      fieldCounts.get(entry.tournament).push(count);
+      results.push({ sector, tournament: entry.tournament, count });
+      sector.known++;
+      sector.catches += Number(count > 0);
+      sector.fish += count;
+    }
+    const fieldAverages = new Map([...fieldCounts].map(([tournament, counts]) =>
+      [tournament, counts.length >= 2 ? average(counts) : null]));
+    for (const { sector, tournament, count } of results) {
+      const baseline = fieldAverages.get(tournament);
+      if (baseline > 0) sector.comparisons.push(Math.min(2, count / baseline - 1));
+    }
+    return [...sectors.values()].map(row => ({
+      ...row, metrics: speciesMetrics(row.entries, type), rating: sectorRating(row.comparisons)
+    })).sort((a, b) => (b.rating ?? -Infinity) - (a.rating ?? -Infinity) ||
+      b.known - a.known || b.fish - a.fish || a.number - b.number);
+
+  }
+
+  function preparePeriods(history, tournaments) {
+    const years = [...new Set(["", ...tournaments.map(item => item.year)])];
+    return Object.fromEntries(years.map(year => {
+      const entries = history.filter(entry => !year || entry.year === year);
+      const numbers = [...new Set(entries.map(entry => entry.number))].sort((a, b) => a - b);
+      const standard = numbers.map(number => ({ number, ...summarize(entries.filter(entry => entry.number === number)) }));
+      const ranked = standard.filter(row => row.rating !== null)
+        .sort((a, b) => b.rating - a.rating || a.number - b.number);
+      ranked.forEach((row, index) => row.rank = row.rating === ranked[index - 1]?.rating
+        ? ranked[index - 1].rank : index + 1);
+      const types = new Set([...Object.keys(fishTypes),
+        ...entries.flatMap(entry => Object.keys(cachedObservation(entry).exact))]);
+      const bySpecies = Object.fromEntries([...types].map(type => [type,
+        calculateSpeciesRanking(entries, type).map(({ entries, comparisons, ...row }) => row)]));
+      return [year || "all", { standard, bySpecies }];
+    }));
+  }
+
+  function appendLelehivkaArchive(snapshot, event) {
+    if (snapshot?.schema !== 1 || snapshot.lake !== defaultLake ||
+        !Array.isArray(snapshot.history) || !Array.isArray(snapshot.unlinkedTeamStarts) ||
+        !Array.isArray(snapshot.tournaments) || !Array.isArray(event.rows) ||
+        !/^(19|20)\d{2}$/.test(event.year) || !event.id || !event.title || event.lake !== defaultLake) {
+      return null;
+    }
+    const entries = event.rows.filter(row => row && !["empty", "absent", "unknown"].includes(row.participation));
+    const used = new Set();
+    for (const row of entries) {
+      const number = sectorNumber(row.lakeSectorNumber);
+      if (!number || used.has(number) || (row.lakeId && row.lakeId !== defaultLake)) return null;
+      used.add(number);
+    }
+    const kind = event.seasonal ? "season" : "history";
+    const keyId = event.seasonal ? event.id : "live-" + event.id;
+    const tournament = kind + ":" + event.year + ":" + keyId;
+    const averageWeight = tournamentAverage(entries);
+    const places = event.seasonal ? zonePlaces(entries) : null;
+    const history = snapshot.history.filter(entry => entry.tournament !== tournament);
+    const unlinkedTeamStarts = snapshot.unlinkedTeamStarts.filter(entry => entry.tournament !== tournament);
+    const tournaments = snapshot.tournaments.filter(entry => entry.id !== tournament);
+    if (snapshot.history.some(entry => entry.tournament === tournament) &&
+        !snapshot.tournaments.some(entry => entry.id === tournament)) return null;
+    const numericField = /^(?:totalWeight(?:Kg)?|totalCount|fishCount|big(?:Fish|Carp|Amur|Sturgeon)(?:Kg)?|(?:carp|amur|sturgeon)(?:Count|Weight(?:Kg)?))$/;
+    const stringFields = ["team", "teamName", "participantName", "teamId", "entryType"];
+    const date = asDate(event.date);
+    for (const row of entries) {
+      const safe = Object.fromEntries(Object.entries(row).filter(([key, value]) =>
+        (stringFields.includes(key) && typeof value === "string") ||
+        (numericField.test(key) && Number.isFinite(value))));
+      if (row.speciesSourceIncomplete === true) safe.speciesSourceIncomplete = true;
+      if (row.verifiedSpecies?.counts && typeof row.verifiedSpecies.counts === "object") safe.verifiedSpecies = {
+        complete: row.verifiedSpecies.complete === true,
+        counts: Object.fromEntries(Object.entries(row.verifiedSpecies.counts)
+          .filter(([type, item]) => speciesKey(type) && Number.isInteger(item?.count) &&
+            Number.isFinite(item?.weight) && item.count >= 0 && item.weight >= 0)
+          .map(([type, item]) => [type, { count: item.count, weight: item.weight,
+            ...(item.count > 0 && item.maxKg > 0 && item.maxKg <= item.weight && Number.isFinite(item.maxKg) ? { maxKg: item.maxKg } : {}) }]))
+      };
+      for (const fish of individualFish(row)) {
+        const slot = fish.slot.toLowerCase();
+        (safe[slot] ||= { fish: [] }).fish.push({ kg: fish.kg, fishType: fish.type, caughtAt: fish.caughtAt });
+      }
+      history.push({
+        number: sectorNumber(row.lakeSectorNumber), row: safe, key: drawKey(row), tournament,
+        year: event.year, title: event.title, date, average: averageWeight,
+        zonePlace: event.seasonal ? places.get(row) ?? null : metric(row.zonePlace)
+      });
+    }
+    tournaments.push({ id: tournament, year: event.year, title: event.title });
+    return { schema: 1, lake: defaultLake, limited: snapshot.limited === true,
+      history, unlinkedTeamStarts, tournaments, periods: preparePeriods(history, tournaments) };
+  }
+
+  // A species record needs an individual weight and a recorded species, not
+  // a generic Big Fish value, a species total, or a guessed type.
+  function addSpeciesMaxima(target, row) {
+    function record(type, kg) {
+      if (!Object.hasOwn(fishTypes, type)) return;
+      const grams = Math.round(kg * 1000);
+      if (Number.isSafeInteger(grams) && grams > (target[type] || 0)) target[type] = grams;
+    }
+    for (const fish of individualFish(row)) record(fish.type, fish.kg);
+    if (row.speciesSourceIncomplete !== true) {
+      for (const [type, key] of Object.entries({carp: "bigCarp", amur: "bigAmur", sturgeon: "bigSturgeon"})) {
+        if (fishCount(row[type + "Count"]) > 0) record(type, metric(row[key] ?? row[key + "Kg"]));
+      }
+    }
+    for (const [type, value] of Object.entries(row.verifiedSpecies?.counts || {})) {
+      if (value?.count > 0 && Number.isFinite(value.maxKg) && value.maxKg > 0 && value.maxKg <= value.weight) record(type, value.maxKg);
+    }
+  }
+
+  function recordLeaders(sectors) {
+    const records = {};
+    for (const [number, weights] of Object.entries(sectors)) {
+      for (const type of Object.keys(fishTypes)) {
+        const grams = weights?.[type];
+        if (!Number.isSafeInteger(grams) || grams <= 0) continue;
+        if (!records[type] || grams > records[type].grams) records[type] = { grams, sectors: [Number(number)] };
+        else if (grams === records[type].grams) records[type].sectors.push(Number(number));
+      }
+    }
+    for (const record of Object.values(records)) record.sectors.sort((a, b) => a - b);
+    return records;
+  }
+
+  function readySectorPeriod(data) {
+    return { standard: readySectorRows(data), records: recordLeaders(Object.fromEntries(
+      Object.entries(data).map(([number, value]) => [number, value.speciesMaxGrams])
+    )) };
+  }
+
+  function addSectorContribution(target, entry) {
+    const number = sectorNumber(entry.number);
+    if (!number) return;
+    const row = entry.row || {};
+    const value = target[number] ||= {
+      count: 0, weightSum: 0, weightN: 0, fishSum: 0, fishN: 0,
+      prizes: 0, knownPlaces: 0, maxBigFish: 0, cmpSum: 0, cmpN: 0
+    };
+    value.count++;
+    addSpeciesMaxima(value.speciesMaxGrams ||= {}, row);
+    const weight = metric(row.totalWeight ?? row.totalWeightKg);
+    const fish = metric(row.totalCount ?? row.fishCount);
+    addFishWeightSample(value, weight, fish);
+    const big = metric(row.bigFish ?? row.bigFishKg);
+    if (weight !== null) {
+      value.weightSum += weight;
+      value.weightN++;
+    }
+    if (fish !== null) {
+      value.fishSum += fish;
+      value.fishN++;
+    }
+    if (entry.zonePlace > 0) {
+      value.knownPlaces++;
+      if (entry.zonePlace <= 3) value.prizes++;
+    }
+    if (big > value.maxBigFish) value.maxBigFish = big;
+    if (weight !== null && entry.average > 0) {
+      value.cmpSum += Math.min(2, weight / entry.average - 1);
+      value.cmpN++;
+    }
+  }
+
+  function readySectorRows(acc) {
+    const rows = Object.entries(acc).map(([number, a]) => ({
+      number: Number(number), count: a.count,
+      rating: a.cmpN >= 2 ? a.cmpSum / (a.cmpN + 2) : null,
+      weight: a.weightN ? a.weightSum / a.weightN : null,
+      averageFishWeight: averageFishWeight(a),
+      fish: a.fishN ? a.fishSum / a.fishN : null,
+      podium: a.knownPlaces ? a.prizes / a.knownPlaces : null,
+      prizes: a.prizes, knownPlaces: a.knownPlaces,
+      bigFish: a.maxBigFish || null
+    }));
+    const ranked = rows.filter(row => row.rating !== null)
+      .sort((a, b) => b.rating - a.rating || a.number - b.number);
+    ranked.forEach((row, i) => row.rank = row.rating === ranked[i - 1]?.rating ? ranked[i - 1].rank : i + 1);
+    return rows;
+  }
+
+  function compactLakeSnapshot(snapshot) {
+    if (snapshot?.schema !== 1 || snapshot.lake !== defaultLake ||
+        !Array.isArray(snapshot.history) || !Array.isArray(snapshot.tournaments)) return null;
+    const acc = { all: {} };
+    for (const entry of snapshot.history) {
+      if (!/^(19|20)\d{2}$/.test(entry.year)) return null;
+      addSectorContribution(acc.all, entry);
+      addSectorContribution(acc[entry.year] ||= {}, entry);
+    }
+    const tournaments = snapshot.tournaments.map(row => ({ id: row.id, year: row.year, title: row.title }));
+    if (tournaments.some(row => !row.id || !/^(19|20)\d{2}$/.test(row.year))) return null;
+    return { schema: 2, lake: defaultLake, limited: snapshot.limited === true, acc, tournaments,
+      periods: Object.fromEntries(Object.entries(acc).map(([year, data]) => [year, readySectorPeriod(data)])) };
+  }
+
+  function appendLelehivkaCompact(snapshot, event) {
+    const previous = snapshot?.schema === 1 ? compactLakeSnapshot(snapshot) : snapshot;
+    if (previous?.schema !== 2 || previous.lake !== defaultLake || !previous.acc?.all ||
+        !Array.isArray(previous.tournaments) || !previous.periods?.all) return null;
+    const addition = appendLelehivkaArchive({
+      schema: 1, lake: defaultLake, limited: false,
+      history: [], unlinkedTeamStarts: [], tournaments: []
+    }, event);
+    if (!addition) return null;
+    const tournament = addition.tournaments[0];
+    if (previous.tournaments.some(row => row.id === tournament.id)) return previous;
+    const acc = {
+      ...previous.acc,
+      all: JSON.parse(JSON.stringify(previous.acc.all)),
+      [event.year]: JSON.parse(JSON.stringify(previous.acc[event.year] || {}))
+    };
+    for (const entry of addition.history) {
+      addSectorContribution(acc.all, entry);
+      addSectorContribution(acc[event.year], entry);
+    }
+    return { ...previous, acc, tournaments: [...previous.tournaments, tournament],
+      periods: { ...previous.periods,
+        all: readySectorPeriod(acc.all),
+        [event.year]: readySectorPeriod(acc[event.year]) } };
+  }
+
   function create({ root, db, year, preset }) {
     const buttons = new Map();
     const stageSectors = new Map();
@@ -504,6 +743,15 @@
     let discovering = false;
     const yearSelect = root.querySelector("#sectorHistoryYear");
     const scopedHistory = () => history.filter(entry => !selectedYear || entry.year === selectedYear);
+    const compact = preset?.schema === 2;
+    const openDetails = number => {
+      const url = new URL(location.href);
+      url.searchParams.set("lakeSnapshot", "0");
+      if (selectedYear) url.searchParams.set("year", selectedYear);
+      else url.searchParams.delete("year");
+      if (number) url.searchParams.set("sector", number);
+      location.assign(url);
+    };
     const period = () => selectedYear ? `за ${selectedYear} рік` : "за всі роки";
 
     const map = root.querySelector(".sector-map");
@@ -709,39 +957,6 @@
       }
     }
 
-    function calculateSpeciesRanking(entries, type) {
-      const sectors = new Map();
-      const fieldCounts = new Map();
-      const results = [];
-      for (const entry of entries) {
-        const count = cachedObservation(entry, type).exact[type];
-        if (!sectors.has(entry.number)) {
-          sectors.set(entry.number, { number: entry.number, used: 0, known: 0, catches: 0, fish: 0, entries: [], comparisons: [] });
-        }
-        const sector = sectors.get(entry.number);
-        sector.used++;
-        sector.entries.push(entry);
-        if (count === null) continue;
-        if (!fieldCounts.has(entry.tournament)) fieldCounts.set(entry.tournament, []);
-        fieldCounts.get(entry.tournament).push(count);
-        results.push({ sector, tournament: entry.tournament, count });
-        sector.known++;
-        sector.catches += Number(count > 0);
-        sector.fish += count;
-      }
-      const fieldAverages = new Map([...fieldCounts].map(([tournament, counts]) =>
-        [tournament, counts.length >= 2 ? average(counts) : null]));
-      for (const { sector, tournament, count } of results) {
-        const baseline = fieldAverages.get(tournament);
-        if (baseline > 0) sector.comparisons.push(Math.min(2, count / baseline - 1));
-      }
-      return [...sectors.values()].map(row => ({
-        ...row, metrics: speciesMetrics(row.entries, type), rating: sectorRating(row.comparisons)
-      })).sort((a, b) => (b.rating ?? -Infinity) - (a.rating ?? -Infinity) ||
-        b.known - a.known || b.fish - a.fish || a.number - b.number);
-
-    }
-
     function renderSpeciesRanking(entries) {
       for (const button of speciesSwitch.querySelectorAll("[data-species-type]")) {
         button.setAttribute("aria-pressed", String(button.dataset.speciesType === activeSpecies));
@@ -778,12 +993,30 @@
       }));
     }
 
+    function renderSpeciesRecords(entries) {
+      const panel = root.querySelector("[data-sector-species-records]");
+      if (!panel || lake !== defaultLake) return;
+      const period = preset?.periods?.[selectedYear || "all"];
+      const sectors = {};
+      if (!compact) for (const entry of entries) addSpeciesMaxima(sectors[entry.number] ||= {}, entry.row);
+      const records = compact ? (period?.records || {}) : recordLeaders(sectors);
+      const labels = { carp: "Найбільший короп", amur: "Найбільший амур", sturgeon: "Найбільший осетер" };
+      panel.replaceChildren(...Object.entries(labels).flatMap(([type, label]) => {
+        const record = records[type];
+        if (!record) return [];
+        const sectorLabel = record.sectors.length === 1 ? "сектор" : "сектори";
+        return [element("li", `${label}: ${formatMetric(record.grams / 1000)} кг · ${sectorLabel} ${record.sectors.map(number => "№" + number).join(", ")}`)];
+      }));
+      panel.hidden = !panel.childElementCount;
+    }
+
     function updateRanking() {
       const entries = scopedHistory();
       updateSpeciesChoices(entries);
+      renderSpeciesRecords(entries);
       const tournaments = [...discovered.values()].filter(entry => !selectedYear || entry.year === selectedYear)
         .sort((a, b) => b.year.localeCompare(a.year) || a.title.localeCompare(b.title, "uk"));
-      const sectorNumbers = [...new Set(entries.map(entry => entry.number))].sort((a, b) => a - b);
+      const sectorNumbers = (compact ? (preset.periods[selectedYear || "all"]?.standard || []).map(row => row.number) : [...new Set(entries.map(entry => entry.number))]).sort((a, b) => a - b);
       if (lake !== defaultLake) {
         mapList.replaceChildren();
         buttons.clear();
@@ -791,12 +1024,12 @@
         mapList.hidden = !sectorNumbers.length;
         if (sectorNumbers.length && !buttons.has(selected)) selected = sectorNumbers[0];
       }
-      const savedRanking = preset?.periods?.[selectedYear || "all"]?.standard;
+      const savedRanking = preset?.periods?.[selectedYear || "all"]?.standard || (compact ? [] : null);
       stats = savedRanking ? savedRanking.map(row => ({
         ...row,
-        ...(lake === defaultLake ? {
-          averageFishWeight: summarize(entries.filter(entry => entry.number === row.number)).averageFishWeight
-        } : {})
+        averageFishWeight: !compact && !Object.hasOwn(row, "averageFishWeight")
+          ? summarize(entries.filter(entry => entry.number === row.number)).averageFishWeight
+          : row.averageFishWeight
       })) : sectorNumbers.map(number => ({
         number, ...summarize(entries.filter(entry => entry.number === number))
       })).filter(stat => stat.count > 0);
@@ -812,7 +1045,7 @@
         stat.rank = stat.rating === ranked[index - 1]?.rating ? ranked[index - 1].rank : index + 1;
       });
       renderRanking();
-      renderSpeciesRanking(entries);
+      if (!compact) renderSpeciesRanking(entries);
     }
 
     function addSectorButton(number, parent, coordinates) {
@@ -1109,6 +1342,7 @@
     }
 
     function select(number) {
+      if (compact) { openDetails(number); return; }
       selected = number;
       render();
     }
@@ -1133,10 +1367,22 @@
           selectedYear = available.has(value) ? value : "";
           yearSelect.value = selectedYear;
           updateRanking();
-          render();
+          if (!compact) render();
         };
-        renderTeamPerformance([...history, ...unlinkedTeamStarts]);
-        root.querySelector(".team-performance").hidden = false;
+        if (compact) {
+          root.querySelector(".sector-species").hidden = true;
+          root.querySelector(".team-performance").hidden = true;
+          root.querySelector("[data-catch-details]").hidden = true;
+          table.hidden = true;
+          status.textContent = limited ? "Показано доступні архівні джерела." : "Вибери сектор, щоб відкрити його історію.";
+          const details = element("button", "Протоколи й статистика за видами");
+          details.type = "button";
+          details.addEventListener("click", () => openDetails());
+          coverage.after(details);
+        } else {
+          renderTeamPerformance([...history, ...unlinkedTeamStarts]);
+          root.querySelector(".team-performance").hidden = false;
+        }
         chooseYear(initialYear);
         yearSelect.disabled = false;
         yearSelect.addEventListener("change", () => {
@@ -1156,8 +1402,8 @@
 
         if (preset) {
           const hydrate = entry => ({ ...entry, date: asDate(entry.date) });
-          history.push(...preset.history.map(hydrate));
-          unlinkedTeamStarts.push(...preset.unlinkedTeamStarts.map(hydrate));
+          history.push(...(preset.history || []).map(hydrate));
+          unlinkedTeamStarts.push(...(preset.unlinkedTeamStarts || []).map(hydrate));
           preset.tournaments.forEach((entry, index) => discovered.set("saved:" + index, entry));
           renderFullHistory(initialYear);
           return;
@@ -1219,6 +1465,5 @@
     };
   }
 
-  window.scSectorHistory = { create, sectorNumber };
+  window.scSectorHistory = { create, sectorNumber, appendLelehivkaArchive, compactLakeSnapshot, appendLelehivkaCompact };
 })();
-

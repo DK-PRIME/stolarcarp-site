@@ -39,9 +39,12 @@
     ? await seasonRead("yearStages").then(result => result.stages).catch(() => null) : null;
 
   const lakeParam = params.get("lake") || "lelehivka";
-  const lakePreset = sectorsOnly && lakeParam === "lelehivka" && params.get("lakeSnapshot") === "1"
+  const lakePreset = sectorsOnly && lakeParam === "lelehivka" && params.get("lakeSnapshot") !== "0"
     ? await fetch("/.netlify/functions/public-archive?sectorSnapshot=lelehivka")
-        .then(async response => response.ok ? (await response.json()).snapshot : null)
+        .then(async response => {
+          const preset = response.ok ? (await response.json()).snapshot : null;
+          return preset?.schema === 2 ? preset : null;
+        })
         .catch(() => null)
     : null;
   const db = fastOverview || fastStageList || lakePreset ? null : await window.scPublicArchive().catch(error => {

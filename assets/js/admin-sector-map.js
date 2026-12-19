@@ -78,6 +78,8 @@
     mode: MODE.PREPARE,
     year: "2026",
     stages: [],
+    plans: [],
+    planId: "",
     current: null,
 
     assignments: [],
@@ -461,6 +463,7 @@
       )
     );
 
+    setDisabled("mapPlan", S.busy || !S.plans.length);
     setDisabled("zoomOut", locked || S.zoom <= MIN_ZOOM);
     setDisabled("zoomIn", locked || S.zoom >= MAX_ZOOM);
 
@@ -516,7 +519,7 @@
   function installInterface() {
     const required = [
       "mapApp", "mapStatus", "stageLoaderSection",
-      "loadFields", "mapYear", "loadYear",
+      "loadFields", "mapYear", "loadYear", "mapPlan", "mapPlanField", "mapArchiveYearField", "mapSubtitle",
       "mapStage", "mapStageLabel", "mapEditor",
       "editFields", "selectedStageTitle",
       "currentMapModeBadge", "mapViewport",
@@ -603,6 +606,11 @@
     updateQuickZones();
 
     setHidden("stageLoaderSection", history);
+    setHidden("mapArchiveYearField", prepare);
+    setHidden("loadYear", prepare);
+    setHidden("mapPlanField", !prepare);
+    setText("mapSubtitle", prepare ? (S.plans.find(plan => plan.id === S.planId)?.label || "STOLAR CARP") : "STOLAR CARP");
+    setDisabled("mapPlan", S.busy || !S.plans.length);
     setHidden("historicalSection", !history);
 
     setHidden(
@@ -684,13 +692,19 @@
   }
 
   function fillStageOptions(selectedId = "") {
-    S.stages.sort((a, b) =>
+    if (S.mode !== MODE.PREPARE) S.stages.sort((a, b) =>
       a.title.localeCompare(b.title, "uk", { numeric: true })
     );
+    $("mapPlan").innerHTML = S.plans.map(plan =>
+      `<option value="${esc(plan.id)}">${esc(plan.label)}</option>`
+    ).join("") || '<option value="">Немає запланованих змагань</option>';
+    $("mapPlan").value = S.planId;
 
     const options = S.stages.map(stage => `
       <option value="${esc(stage.id)}">
-        ${esc(stage.title)}${S.mode !== MODE.HISTORY ? " · " + esc(mapFor(stage.lakeId)?.name) : ""}
+        ${esc(S.mode === MODE.PREPARE ? stage.optionLabel : stage.title)}
+        ${S.mode === MODE.HISTORY ? "" : " · " + esc(mapFor(stage.lakeId)?.name || stage.lakeName || "Без водойми")}
+        ${S.mode === MODE.PREPARE && !mapFor(stage.lakeId) ? " (карта ще не додана)" : ""}
       </option>
     `).join("");
 
@@ -870,6 +884,18 @@
         title:
           `${txt(data.title || data.name || doc.id)} · ` +
           `${txt(event.title || event.name || stageKey)}`,
+        optionLabel: [
+          /^(?:final|фінал)$/i.test(stageKey) ? "Фінал"
+            : data.type === "oneoff" && events.length === 1 ? "Змагання" : `Етап ${index + 1}`,
+          displayStageDate(event.startAt || event.schedule?.startAt || event.startDate || event.date)
+        ].filter(Boolean).join(" · "),
+        lakeName: txt(event.lakeName || event.lake?.name || data.lakeName || data.lake?.name || event.lakeId),
+        done: event.archived === true || event.isArchived === true || event.completed === true ||
+          /^(?:archived|completed|finished|ended)$/.test(txt(event.status).toLowerCase()),
+        end: stageTime(event.finishAt || event.endAt || event.schedule?.finishAt || event.endDate ||
+          event.finishDate || data.finishAt || data.endAt || data.finishDate || data.endDate, true),
+        start: stageTime(event.startAt || event.schedule?.startAt || event.startDate || event.date),
+
 
         competitionId: doc.id,
         stageKey,
@@ -887,19 +913,70 @@
     });
   }
 
-  async function fetchStages(mode, year) {
-    if (mode === MODE.PREPARE) {
-      const snapshot = await read(
-        S.db.collection("competitions")
-      );
+  function stageTime(value, endOfDay = false) {
+    if (!value) return null;
+    const date = typeof value.toDate === "function" ? value.toDate()
+      : new Date(endOfDay && /^\d{4}-\d{2}-\d{2}$/.test(txt(value)) ? txt(value) + "T23:59:59+02:00" : value);
+    return Number.isFinite(+date) ? +date : null;
+  }
 
-      return snapshot.docs
-        .flatMap(competitionStages)
-        .filter(stage =>
-          stage.year === year && mapFor(stage.lakeId)
-        );
+  function displayStageDate(value) {
+    const time = stageTime(value);
+    return time == null ? "" : new Intl.DateTimeFormat("uk-UA", {
+      day:"2-digit", month:"2-digit", year:"numeric", timeZone:"Europe/Kyiv"
+    }).format(new Date(time));
+  }
+
+  async function loadPreparation() {
+    message("Завантажую план змагань…");
+    const snapshot = await read(S.db.collection("competitions"));
+    const now = Date.now();
+    const yearNow = Number(new Intl.DateTimeFormat("en", {year:"numeric", timeZone:"Europe/Kyiv"}).format(now));
+    const previouslySelected = S.planId;
+    const plans = snapshot.docs.map(doc => {
+      const data = doc.data() || {};
+      if (data.archived === true || data.isArchived === true || data.completed === true ||
+          /^(?:archived|completed|finished|ended)$/.test(txt(data.status).toLowerCase())) return null;
+      const stages = competitionStages(doc).filter(stage => Number(stage.year) >= yearNow && !stage.done &&
+        (stage.end == null ? stage.start == null || stage.start >= now : stage.end >= now));
+      if (!stages.length) return null;
+      const year = stages[0].year;
+      const title = txt(data.title || data.name || (data.type === "oneoff" ? doc.id : "STOLAR CARP"));
+      return { id:doc.id, year, stages, oneoff:data.type === "oneoff",
+        label:title.includes(year) ? title : `${title} ${year}` };
+    }).filter(Boolean).sort((a,b) => Number(a.oneoff)-Number(b.oneoff) ||
+      Number(b.year)-Number(a.year) || (a.stages[0].start ?? Infinity)-(b.stages[0].start ?? Infinity) ||
+      a.label.localeCompare(b.label,"uk"));
+    requireAccess();
+    S.plans = plans;
+    S.mode = MODE.PREPARE;
+    const plan = plans.find(item => item.id === previouslySelected) || plans[0];
+    S.planId = plan?.id || "";
+    if (!plan) {
+      resetSelection();
+      S.stages = [];
+      fillStageOptions();
+      updateModeUI();
+      message("Немає запланованого сезону або змагання. Спочатку збережи його у «Створенні змагань».");
+      return;
     }
+    await choosePreparationPlan(plan.id);
+  }
 
+  async function choosePreparationPlan(id) {
+    const plan = S.plans.find(item => item.id === id);
+    if (!plan) return;
+    resetSelection();
+    S.planId = id;
+    S.year = plan.year;
+    S.stages = plan.stages.slice();
+    $("mapYear").value = S.year;
+    fillStageOptions();
+    updateModeUI();
+    await loadStage(S.stages[0].id);
+  }
+
+  async function fetchStages(mode, year) {
     const collection = mode === MODE.HISTORY
       ? historyCollection(year)
       : S.db
@@ -930,6 +1007,7 @@
   }
 
   async function loadYear(mode = S.mode, value) {
+    if (mode === MODE.PREPARE) return loadPreparation();
     const year = yearValue(
       value ??
       $(
@@ -974,8 +1052,15 @@
     message("Завантажую карту…");
 
     const mode = S.mode;
-    const year = S.year;
+    const year = mode === MODE.PREPARE ? stage.year : S.year;
     const map = mode === MODE.HISTORY ? MAPS[LAKE_ID] : mapFor(stage.lakeId);
+    if (!map) {
+      resetSelection();
+      fillStageOptions(id);
+      updateModeUI();
+      message(`Карту для водойми «${stage.lakeName || "не вказано"}» ще не додано.`);
+      return;
+    }
     const validSectors = sectorSet(map);
 
     let data;
@@ -1161,6 +1246,7 @@
     requireAccess();
     resetSelection();
 
+    S.year = year;
     S.current = {
       ...stage,
       title: txt(data.title || stage.title),
@@ -2731,6 +2817,12 @@
         run(() => loadYear());
       }
     };
+
+    on("mapPlan", "change", () => {
+      const next = $("mapPlan").value;
+      if (S.busy || !mayLeave()) { $("mapPlan").value = S.planId; return; }
+      run(() => choosePreparationPlan(next));
+    });
 
     on("loadYear", "click", reload);
     on("loadHistorical", "click", reload);

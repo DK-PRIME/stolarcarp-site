@@ -384,7 +384,7 @@
   <a href="admin.html">← Адмінпанель</a>
 
   <h1>Карти секторів</h1>
-  <p class="maps-muted">STOLAR CARP · Лелехівка та Баунті</p>
+  <p id="mapSubtitle" class="maps-muted">STOLAR CARP</p>
 
   <p
     id="mapStatus"
@@ -406,7 +406,7 @@
     <section id="stageLoaderSection" class="maps-card">
       <fieldset id="loadFields" class="maps-row">
 
-        <label class="maps-field small">
+        <label id="mapArchiveYearField" class="maps-field small">
           Рік
           <input
             id="mapYear"
@@ -417,6 +417,10 @@
         </label>
 
         <button id="loadYear" type="button">Завантажити</button>
+        <label id="mapPlanField" class="maps-field wide" hidden>
+          Сезон або змагання
+          <select id="mapPlan"><option value="">Немає запланованих змагань</option></select>
+        </label>
 
         <label class="maps-field wide">
           <span id="mapStageLabel">Етап</span>
@@ -788,7 +792,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
 <script src="assets/js/firebase-init.js?v=20260813"></script>
-<script src="assets/js/admin-sector-map.js?v=20261219-bounty-map4"></script>
+<script src="assets/js/admin-sector-map.js?v=20261219-stage-plan1"></script>
 
 </body>
 </html>
